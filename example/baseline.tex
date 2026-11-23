@@ -1,0 +1,51 @@
+\documentclass[12pt]{article}
+\usepackage{amsmath}
+\usepackage{booktabs}
+
+\begin{document}
+
+\title{A Short Example for the LaTeX Web Editor}
+\author{Jane Doe}
+\maketitle
+
+\begin{abstract}
+This file shows what the editor can preview. Edit the source on the left, press
+Ctrl+Enter (or Cmd+Enter) to refresh the preview, and the file is saved automatically.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+Split-view editing keeps the source and a preview next to each other. Inline
+math such as $a^2 + b^2 = c^2$ is rendered with KaTeX, and citations like
+\cite{knuth1984} become numbered references.
+
+\section{Method}
+\label{sec:method}
+The mean of $n$ samples is given by Eq.~\eqref{eq:mean}:
+\begin{equation}
+  \bar{x} = \frac{1}{n} \sum_{i=1}^{n} x_i
+  \label{eq:mean}
+\end{equation}
+Table~\ref{tab:results} lists a few made-up values.
+
+\begin{table}[h]
+\centering
+\caption{Example results.}
+\label{tab:results}
+\begin{tabular}{lcc}
+\toprule
+Case & Mean & Std.\ dev. \\
+\midrule
+A & 1.20 & 0.10 \\
+B & 1.40 & 0.15 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Conclusion}
+
+\begin{thebibliography}{1}
+\bibitem{knuth1984} D. E. Knuth, The \TeX book, Addison-Wesley, 1984.
+\end{thebibliography}
+
+\end{document}

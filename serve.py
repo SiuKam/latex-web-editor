@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Local server for the split-view LaTeX web editor. Python standard library only.
+
+    python3 serve.py                              # edits example/manuscript.tex
+    python3 serve.py path/to/paper.tex            # edits your own file
+    python3 serve.py paper.tex --baseline old.tex # enables review mode
+
+Then open http://127.0.0.1:8765/ . The server listens on 127.0.0.1 only.
+
+Configuration (command-line options override environment variables):
+    TEX_FILE         .tex file to edit        (default: example/manuscript.tex)
+    PORT             port                     (default: 8765)
+    BACKUP_DIR       backup folder            (default: <tex folder>/backups)
+    REVIEW_BASELINE  .tex file to compare against in review mode (default: none)
+    REVIEW_STATE     JSON file for kept changes (default: next to the baseline)
+"""
+import argparse
+import json
+import os
+import shutil
+import sys
+import time
+from hashlib import sha256
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Lock
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+EDITOR = HERE / "editor.html"
+BACKUP_EVERY_S = 600
+WRITE_LOCK = Lock()
+
+# Filled in by main().
+TEX = ROOT = BACKUPS = BASELINE = STATE = None
+_last_backup = 0.0
+
+
+def version():
+    return str(TEX.stat().st_mtime_ns) if TEX.exists() else "0"
+
+
+def backup(force=False):
+    global _last_backup
+    if not TEX.exists():
+        return
+    now = time.time()
+    if not force and now - _last_backup < BACKUP_EVERY_S:
+        return
+    BACKUPS.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(TEX, BACKUPS / (TEX.stem + "_" + time.strftime("%Y%m%dT%H%M%S") + ".tex"))
+    _last_backup = now
+
+
+def baseline():
+    if BASELINE is None:
+        raise FileNotFoundError
+    data = BASELINE.read_bytes()
+    return data.decode("utf-8"), sha256(data).hexdigest()
+
+
+def kept_changes(digest):
+    if STATE.exists():
+        state = json.loads(STATE.read_text(encoding="utf-8"))
+        if state.get("baseline") == digest:
+            return set(state["kept"])
+    return set()
+
+
+NO_BASELINE = "no review baseline (start serve.py with --baseline FILE)"
+
+
+class H(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k):
+        # Static files (figures etc.) are served from the folder of the .tex file.
+        super().__init__(*a, directory=str(ROOT), **k)
+
+    def _json(self, code, obj):
+        data = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path in ("/", "/editor.html"):
+            data = EDITOR.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if path == "/api/load":
+            with WRITE_LOCK, TEX.open(encoding="utf-8") as source:
+                return self._json(200, {"text": source.read(), "name": TEX.name,
+                                        "version": str(os.fstat(source.fileno()).st_mtime_ns)})
+        if path == "/api/version":
+            return self._json(200, {"version": version()})
+        if path in ("/api/review/baseline", "/api/review/state"):
+            try:
+                text, digest = baseline()
+            except FileNotFoundError:
+                return self._json(404, {"error": NO_BASELINE})
+            if path.endswith("/baseline"):
+                return self._json(200, {"text": text, "sha256": digest})
+            return self._json(200, {"baseline": digest, "kept": sorted(kept_changes(digest))})
+        return super().do_GET()
+
+    def do_POST(self):
+        if self.path not in ("/api/save", "/api/review/state"):
+            return self._json(404, {"error": "not found"})
+        host = self.headers.get("Host", "")
+        origin = self.headers.get("Origin")
+        if origin and origin.split("//")[-1] != host:
+            return self._json(403, {"error": "cross-origin save refused"})
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+        except (ValueError, UnicodeError):
+            return self._json(400, {"error": "invalid JSON"})
+        if not isinstance(body, dict):
+            return self._json(400, {"error": "invalid request"})
+        with WRITE_LOCK:
+            if self.path == "/api/review/state":
+                return self.keep_change(body)
+            if not isinstance(body.get("text"), str):
+                return self._json(400, {"error": "missing text"})
+            if not body.get("force") and body.get("base") != version():
+                return self._json(409, {"error": "changed on disk", "version": version()})
+            backup()
+            tmp = TEX.with_suffix(".tex.tmp")
+            tmp.write_text(body["text"], encoding="utf-8")
+            os.replace(tmp, TEX)
+            return self._json(200, {"version": version()})
+
+    def keep_change(self, body):
+        try:
+            _, digest = baseline()
+        except FileNotFoundError:
+            return self._json(404, {"error": NO_BASELINE})
+        if body.get("baseline") != digest:
+            return self._json(409, {"error": "the review baseline changed, reload the page"})
+        change = body.get("keep")
+        if not isinstance(change, str) or not change or len(change) > 80:
+            return self._json(400, {"error": "missing change id"})
+        kept = kept_changes(digest)
+        kept.add(change)
+        state = {"baseline": digest, "kept": sorted(kept)}
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = STATE.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, STATE)
+        return self._json(200, state)
+
+    def log_message(self, fmt, *args):
+        if "/api/version" not in (str(args[0]) if args else ""):
+            super().log_message(fmt, *args)
+
+
+def main():
+    global TEX, ROOT, BACKUPS, BASELINE, STATE
+    env = os.environ.get
+    ap = argparse.ArgumentParser(description="Split-view LaTeX web editor (local server).")
+    ap.add_argument("tex", nargs="?", default=env("TEX_FILE", str(HERE / "example" / "manuscript.tex")),
+                    help="the .tex file to edit (env TEX_FILE; default: example/manuscript.tex)")
+    ap.add_argument("--port", type=int, default=int(env("PORT", "8765")), help="port (env PORT; default 8765)")
+    ap.add_argument("--backups", default=env("BACKUP_DIR"),
+                    help="backup folder (env BACKUP_DIR; default: <tex folder>/backups)")
+    ap.add_argument("--baseline", default=env("REVIEW_BASELINE"),
+                    help="baseline .tex for review mode (env REVIEW_BASELINE; default: none)")
+    ap.add_argument("--state", default=env("REVIEW_STATE"),
+                    help="JSON file for kept review changes (env REVIEW_STATE; "
+                         "default: <baseline name>.review_state.json next to the baseline)")
+    args = ap.parse_args()
+
+    TEX = Path(args.tex).expanduser().resolve()
+    if not TEX.is_file():
+        sys.exit("serve.py: no such file: %s" % TEX)
+    ROOT = TEX.parent
+    BACKUPS = Path(args.backups).expanduser().resolve() if args.backups else ROOT / "backups"
+    if args.baseline:
+        BASELINE = Path(args.baseline).expanduser().resolve()
+        if not BASELINE.is_file():
+            sys.exit("serve.py: no such baseline file: %s" % BASELINE)
+    if args.state:
+        STATE = Path(args.state).expanduser().resolve()
+    elif BASELINE is not None:
+        STATE = BASELINE.with_name(BASELINE.stem + ".review_state.json")
+
+    backup(force=True)
+    print("Editing %s" % TEX, flush=True)
+    if BASELINE is not None:
+        print("Review baseline %s" % BASELINE, flush=True)
+    print("Editor: http://127.0.0.1:%d/" % args.port, flush=True)
+    try:
+        ThreadingHTTPServer(("127.0.0.1", args.port), H).serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,1059 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LaTeX web editor</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<style>
+:root{--bg:#f4f3ef;--panel:#fff;--ink:#1d1d1b;--mute:#6b6a65;--line:#d9d6cd;--accent:#1f5f8b;--hl:#fff3c4;--warn:#b3261e;--paper:#fff}
+@media (prefers-color-scheme: dark){:root{--bg:#1b1c1e;--panel:#232528;--ink:#e6e4de;--mute:#9a988f;--line:#3a3c40;--accent:#7db7e0;--hl:#4a4320;--warn:#ff8a80;--paper:#26282b}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"Helvetica Neue",sans-serif;display:flex;flex-direction:column}
+#bar{display:flex;align-items:center;gap:10px;padding:6px 12px;background:var(--panel);border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap}
+#bar b{font-size:14px}
+#bar select,#bar button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:3px 9px;max-width:330px}
+#bar button{cursor:pointer}
+#bar button:hover{border-color:var(--accent)}
+#bar button:disabled{opacity:.5;cursor:default}
+#btnReview[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+#reviewBar:not([hidden]){display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#reviewCount{min-width:7em;font-variant-numeric:tabular-nums}
+#reviewProgress,#reviewStatus{color:var(--mute)}
+:root{--review-add:#dff2df;--review-del:#fbe3e2;--review-border:#569063}
+@media (prefers-color-scheme:dark){:root{--review-add:#234831;--review-del:#562f35;--review-border:#72ae80}}
+.review-added{background:var(--review-add);color:inherit}
+.review-deleted{background:var(--review-del);color:inherit;text-decoration:line-through;padding-inline:.12em}
+.CodeMirror .review-deleted{white-space:pre-wrap;overflow-wrap:anywhere;user-select:none}
+#paper .blk.review-block{border-left-color:var(--review-border)}
+#paper .blk.review-selected{outline:1px solid var(--accent);outline-offset:2px}
+#paper .review-selection{outline:1px solid var(--accent);border-radius:2px}
+#paper .blk.review-whole{background:var(--review-add)}
+#paper .review-removed-source{white-space:pre-wrap;overflow-wrap:anywhere}
+#paper.hide-deletions .review-deleted,#paper.hide-deletions .review-removed-source{display:none}
+#status{margin-left:auto;color:var(--mute);font-size:13px}
+#btnRender.stale{border-color:var(--accent);color:var(--accent);font-weight:600}
+#status.dirty{color:var(--accent)} #status.err{color:var(--warn)}
+#conflict{display:none;background:var(--warn);color:#fff;padding:6px 12px;font-size:13px;flex:none}
+#conflict button{margin-left:8px;font:inherit;border:0;border-radius:5px;padding:2px 9px;cursor:pointer}
+#main{flex:1;display:flex;min-height:0}
+#left{width:50%;min-width:200px;display:flex;flex-direction:column;min-height:0}
+#split{width:6px;cursor:col-resize;background:var(--line);flex:none}
+#right{flex:1;min-width:200px;overflow:auto;padding:22px 16px 60px;background:var(--bg)}
+.CodeMirror{height:100%;font:13px/1.55 "SF Mono",Menlo,Consolas,monospace;background:var(--panel);color:var(--ink)}
+.CodeMirror-gutters{background:var(--panel);border-right:1px solid var(--line)}
+.CodeMirror-linenumber{color:var(--mute)}
+.CodeMirror-cursor{border-left-color:var(--ink)}
+.CodeMirror-selected{background:rgba(125,183,224,.3)!important}
+.cm-keyword,.cm-tag{color:var(--accent)!important} .cm-comment{color:var(--mute)!important} .cm-bracket{color:var(--mute)!important}
+.cm-atom,.cm-number,.cm-variable-2{color:#a05a00!important}
+@media (prefers-color-scheme: dark){.cm-atom,.cm-number,.cm-variable-2{color:#e0b060!important}}
+.cm-activeblock{background:var(--hl)}
+#paper{max-width:820px;margin:0 auto;background:var(--paper);border:1px solid var(--line);border-radius:4px;padding:44px 56px;font:16px/1.35 "Times New Roman",Times,"Songti SC",serif;color:var(--ink)}
+#paper{position:relative}
+#paper .katex{font-size:1em}
+#paper.dbl .main-text{line-height:1.725}
+#paper.dbl .main-text > p{margin-bottom:.5em}
+#paper .ln{position:absolute;left:10px;width:30px;text-align:right;font:11px/12px "Times New Roman",Times,serif;color:var(--mute);user-select:none;pointer-events:none}
+#paper .blk{border-left:3px solid transparent;margin-left:-14px;padding-left:11px;cursor:pointer}
+#paper .blk.active{border-left-color:var(--accent);background:linear-gradient(90deg,var(--hl),transparent 60%)}
+#paper p{margin:0 0 .75em;text-align:justify;hyphens:none}
+#paper h1{font-size:1.5em;line-height:1.3;margin:0 0 .6em;text-align:center} #paper .fm{text-align:center;margin:0 0 .3em} #paper .fm.au{font-size:1.05em}
+#paper .blk.affiliation{overflow-x:auto}
+#paper .affiliation > .fm{font-size:9.5pt;font-style:normal;min-width:100%;width:max-content;white-space:nowrap}
+#paper .authors{text-align:center;margin:0 0 .3em} #paper .blk.aublk{display:inline;margin-left:0;padding-left:0;border-left:0}
+#paper .blk.aublk + .blk.aublk::before{content:", "} #paper .blk.aublk.active{background:var(--hl)}
+#paper h2{font-size:1.25em;margin:1.5em 0 .5em} #paper h3{font-size:1.08em;margin:1.2em 0 .4em;font-style:italic}
+#paper .eq{display:flex;align-items:center;padding:.45em 0;line-height:1.2;overflow-x:auto}
+#paper .eq .katex-display{margin:0}
+#paper .before-display > p{margin-bottom:0}
+#paper.dbl .main-text.before-display > p{margin-bottom:0}
+#paper .joined-display .eq{padding-top:0}
+#paper .eq .m{flex:1;text-align:center} #paper .eq .n{flex:none;padding-left:12px}
+#paper figure{margin:1.2em 0;text-align:center} #paper figure img{max-width:100%}
+#paper figcaption,#paper .tcap{font-size:.8333em;line-height:1.2;margin:.5em 0;text-align:center}
+#paper .tbl{margin:1.2em 0;overflow-x:auto}
+#paper table{border-collapse:collapse;margin:0 auto;font-size:.8333em;line-height:1.35}
+#paper table.full-width{width:100%}
+#paper td{padding:3px 9px;text-align:center;vertical-align:middle}
+#paper td.l{text-align:left} #paper td.r{text-align:right}
+#paper tr.top td{border-top:1.5px solid var(--ink)} #paper tr.mid td{border-top:1px solid var(--ink)} #paper tr.bot td{border-bottom:1.5px solid var(--ink)}
+#paper td.cm{border-bottom:.5px solid var(--ink)}
+#paper .tnote{font-size:.8333em;line-height:1.2;margin:.4em auto 0;text-align:left}
+#paper .bib p{padding-left:2.4em;text-indent:-2.4em;text-align:left;line-height:1.2083;margin-bottom:0}
+#paper .unk{color:var(--warn);font-family:Menlo,monospace;font-size:.8em;background:rgba(179,38,30,.08);border-radius:3px;padding:0 2px}
+#paper .cite,#paper .xref{color:var(--accent)}
+#paper ul,#paper ol{margin:0 0 .75em 1.4em;padding:0}
+@media (max-width:760px){#main{flex-direction:column}#left{width:100%!important;height:50%}#split{display:none}#paper{padding:22px 18px}#paper.lnon{padding-left:44px}}
+</style>
+</head>
+<body>
+<div id="bar">
+  <b id="docName">LaTeX</b>
+  <select id="outline" title="Jump to section"></select>
+  <button id="btnSync" title="Scroll the preview to follow the cursor">Follow: on</button>
+  <button id="btnWrap">Wrap: on</button>
+  <button id="btnSave" title="⌘S / Ctrl+S">Save</button>
+  <button id="btnRender" title="⌘Enter / Ctrl+Enter">Render</button>
+  <button id="btnLn" title="Continuous line numbers in the preview">Line numbers: on</button>
+  <button id="btnDbl" title="Wider line spacing for abstract, keywords and body text">Wide spacing: on</button>
+  <button id="btnReview" aria-pressed="false">Review changes</button>
+  <div id="reviewBar" hidden>
+    <button id="reviewPrev" title="Alt+Shift+↑" aria-label="Previous change">Prev</button>
+    <span id="reviewCount" aria-live="polite"></span>
+    <button id="reviewNext" title="Alt+Shift+↓" aria-label="Next change">Next</button>
+    <button id="reviewKeep">Keep</button>
+    <button id="reviewRestore">Restore original</button>
+    <label><input type="checkbox" id="reviewShowDeleted" checked>Show deletions in preview</label>
+    <span id="reviewProgress" aria-live="polite"></span>
+  </div>
+  <span id="reviewStatus" role="status"></span>
+  <span id="count"></span>
+  <span id="status">Loading…</span>
+</div>
+<div id="conflict">The file was changed on disk by another program.<button id="btnReload">Load the version on disk</button><button id="btnForce">Overwrite with mine</button></div>
+<div id="main">
+  <div id="left"><textarea id="src"></textarea></div>
+  <div id="split"></div>
+  <div id="right"><div id="paper"></div></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/stex/stex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/search/searchcursor.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/dialog/dialog.min.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/dialog/dialog.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/search/search.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const escHtml = s => s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+/* ---------- LaTeX subset renderer ---------- */
+const mathCache = new Map();
+function tex2html(src, display) {
+  const key = (display ? "D" : "I") + src;
+  if (mathCache.has(key)) return mathCache.get(key);
+  let html;
+  try { html = katex.renderToString(src, {displayMode: display, throwOnError: false, strict: false}); }
+  catch (e) { html = '<span class="unk">' + escHtml(src) + '</span>'; }
+  mathCache.set(key, html);
+  return html;
+}
+// read a balanced {...} group starting at s[i]=='{' ; returns [content, nextIndex]
+function group(s, i) {
+  if (s[i] !== "{") return ["", i];
+  let d = 0, j = i;
+  for (; j < s.length; j++) {
+    if (s[j] === "\\") { j++; continue; }
+    if (s[j] === "{") d++;
+    else if (s[j] === "}") { d--; if (d === 0) break; }
+  }
+  return [s.slice(i + 1, j), j + 1];
+}
+function stripComments(line) {
+  let o = "";
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === "\\") { o += line[i] + (line[i + 1] || ""); i++; continue; }
+    if (line[i] === "%") break;
+    o += line[i];
+  }
+  return o;
+}
+const SIMPLE = {"\\%":"%","\\&":"&amp;","\\#":"#","\\_":"_","\\$":"$","\\{":"{","\\}":"}","\\,":"\u2009","\\ ":" ","\\\\":"<br>","\\textasciitilde":"~","\\textasciicircum":"^","\\textbackslash":"\\","\\ldots":"…","\\dots":"…","\\par":"<br>","\\noindent":"","\\centering":"","\\small":"","\\footnotesize":"","\\quad":"\u2003","\\newline":"<br>","\\LaTeX":"LaTeX","\\TeX":"TeX","\\textdegree":"°"};
+const WRAP = {"\\textbf":"b","\\emph":"em","\\textit":"em","\\textsubscript":"sub","\\textsuperscript":"sup","\\underline":"u","\\texttt":"code","\\textrm":"span","\\mbox":"span","\\text":"span"};
+function inline(s, ctx) {
+  return ctx.review ? ctx.review.inline(s, ctx) : renderInline(s, ctx);
+}
+function renderInline(s, ctx) {
+  let o = "", i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === "$") {
+      const dbl = s[i + 1] === "$";
+      const start = i + (dbl ? 2 : 1);
+      let j = start;
+      while (j < s.length && !(s[j] === "$" && s[j - 1] !== "\\")) j++;
+      o += tex2html(s.slice(start, j), dbl);
+      i = j + (dbl ? 2 : 1);
+    } else if (c === "\\") {
+      if (s[i + 1] === "(" || s[i + 1] === "[") {
+        const close = s[i + 1] === "(" ? "\\)" : "\\]";
+        let j = s.indexOf(close, i + 2); if (j < 0) j = s.length;
+        o += tex2html(s.slice(i + 2, j), s[i + 1] === "[");
+        i = j + 2; continue;
+      }
+      const m = /^\\([a-zA-Z]+\*?|.)/.exec(s.slice(i));
+      const cmd = m ? m[0] : "\\";
+      i += cmd.length;
+      if (cmd in SIMPLE) { o += SIMPLE[cmd]; if (/[a-zA-Z]$/.test(cmd)) { if (s[i] === "{" && s[i + 1] === "}") i += 2; else while (s[i] === " ") i++; } continue; }
+      // Font declarations affect PDF layout only; CSS sets the preview size.
+      if (cmd === "\\fontsize") { const [, n1] = group(s, i); const [, n2] = group(s, n1); i = n2; continue; }
+      if (cmd === "\\selectfont" || cmd === "\\makeatletter" || cmd === "\\makeatother") continue;
+      if (cmd in WRAP) { const [g, n] = group(s, i); i = n; o += "<" + WRAP[cmd] + ">" + renderInline(g, ctx) + "</" + WRAP[cmd] + ">"; continue; }
+      if (cmd === "\\label") { const [, n] = group(s, i); i = n; continue; }
+      if (cmd === "\\ref" || cmd === "\\eqref" || cmd === "\\autoref") {
+        const [g, n] = group(s, i); i = n;
+        const v = ctx.labels[g];
+        const t = v === undefined ? "??" : v;
+        o += '<span class="xref' + (v === undefined ? " unk" : "") + '" title="' + escHtml(g) + '">' + (cmd === "\\eqref" ? "(" + t + ")" : t) + "</span>"; continue;
+      }
+      if (/^\\cite[tp]?\*?$/.test(cmd)) {
+        if (s[i] === "[") { i = s.indexOf("]", i) + 1; }
+        const [g, n] = group(s, i); i = n;
+        const nums = g.split(",").map(k => ctx.bib[k.trim()]);
+        o += '<span class="cite' + (nums.some(x => x === undefined) ? " unk" : "") + '" title="' + escHtml(g) + '">[' + compress(nums) + "]</span>"; continue;
+      }
+      if (cmd === "\\footnote") { const [g, n] = group(s, i); i = n; o += "<sup title=\"" + escHtml(g) + "\">*</sup>"; continue; }
+      if (cmd === "\\corref") {
+        while (s[i] === " " || s[i] === "\t") i++;
+        const [label, n] = group(s, i); i = n;
+        if (label) o += "<sup>*</sup>";
+        continue;
+      }
+      if (cmd === "\\url") { const [g, n] = group(s, i); i = n; o += escHtml(g); continue; }
+      if (cmd === "\\href") { const [, n1] = group(s, i); const [g, n] = group(s, n1); i = n; o += renderInline(g, ctx); continue; }
+      if (cmd === "\\vspace" || cmd === "\\hspace") { const [, n] = group(s, i); i = n; continue; }
+      if (cmd === "\\tablenote") { const [g, n] = group(s, i); i = n; o += renderInline(g, ctx); continue; }
+      o += '<span class="unk">' + escHtml(cmd) + "</span>";
+    } else if (c === "~") { o += "\u00a0"; i++; }
+    else if (c === "-" && s.startsWith("---", i)) { o += "—"; i += 3; }
+    else if (c === "-" && s.startsWith("--", i)) { o += "–"; i += 2; }
+    else if (c === "`" && s[i + 1] === "`") { o += "“"; i += 2; }
+    else if (c === "'" && s[i + 1] === "'") { o += "”"; i += 2; }
+    else if (c === "`") { o += "‘"; i++; }
+    else if (c === "'") { o += "’"; i++; }
+    else if (c === "{" || c === "}") { i++; }
+    else if (c === "<") { o += "&lt;"; i++; } else if (c === ">") { o += "&gt;"; i++; } else if (c === "&") { o += "&amp;"; i++; }
+    else { o += c; i++; }
+  }
+  return o;
+}
+function compress(nums) {
+  if (nums.some(x => x === undefined)) return nums.map(x => x === undefined ? "?" : x).join(",");
+  const a = [...new Set(nums)].sort((x, y) => x - y), out = [];
+  for (let i = 0; i < a.length; i++) {
+    let j = i; while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++;
+    out.push(j - i >= 2 ? a[i] + "–" + a[j] : a.slice(i, j + 1).join(","));
+    i = j;
+  }
+  return out.join(",");
+}
+// split on a separator at brace depth 0 and outside $...$
+function splitTop(s, isSep) {
+  const parts = []; let cur = "", d = 0, math = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\\") { const two = s.substr(i, 2); if (d === 0 && !math && isSep(two)) { parts.push(cur); cur = ""; i++; continue; } cur += two; i++; continue; }
+    if (c === "$") math = !math;
+    if (c === "{") d++; if (c === "}") d--;
+    if (d === 0 && !math && isSep(c)) { parts.push(cur); cur = ""; continue; }
+    cur += c;
+  }
+  parts.push(cur); return parts;
+}
+function tabular(body, spec, ctx, fullWidth) {
+  const aligns = [];
+  for (let i = 0; i < spec.length; i++) {
+    const col = spec[i];
+    if (/[lcr]/.test(col)) aligns.push(col);
+    else if ((col === "@" || col === ">" || col === "p") && spec[i + 1] === "{") {
+      if (col === "p") aligns.push("l");
+      [, i] = group(spec, i + 1);
+      i--;
+    }
+  }
+  let rows = splitTop(body, x => x === "\\\\");
+  let html = fullWidth ? '<table class="full-width">' : "<table>", pend = [], nextCls = ""; const trs = [];
+  for (let raw of rows) {
+    let r = raw.trim(), cls = nextCls; nextCls = "";
+    let cm = [];
+    for (;;) {
+      const m = /^\\(toprule|midrule|bottomrule|hline|cmidrule(?:\([^)]*\))?\{([^}]*)\})\s*/.exec(r);
+      if (!m) break;
+      if (m[1] === "toprule") cls += " top"; else if (m[1] === "midrule" || m[1] === "hline") cls += " mid";
+      else if (m[1] === "bottomrule") { if (trs.length) trs[trs.length - 1].cls += " bot"; }
+      else if (m[2]) { const [a, b] = m[2].split("-").map(Number); if (trs.length) for (let k = a; k <= b; k++) trs[trs.length - 1].cm.add(k - 1); }
+      r = r.slice(m[0].length);
+    }
+    if (!r) { nextCls = cls; continue; }
+    const cells = splitTop(r, x => x === "&");
+    let col = 0, tds = [], ci = 0;
+    for (const cellRaw of cells) {
+      let t = cellRaw.trim(), cs = 1, rs = 1, al = aligns[col] || "c";
+      let m = /^\\multicolumn\s*\{(\d+)\}\s*\{([^}]*)\}\s*/.exec(t);
+      if (m) { cs = +m[1]; al = (m[2].match(/[lcr]/) || ["c"])[0]; t = group(t, m[0].length)[0]; }
+      m = /^\\multirow\s*\{(\d+)\}\s*\{[^}]*\}\s*/.exec(t);
+      if (m) { rs = +m[1]; t = group(t, m[0].length)[0]; }
+      if ((pend[col] || 0) > 0 && t === "") { pend[col]--; col += cs; continue; }
+      if (rs > 1) for (let k = col; k < col + cs; k++) pend[k] = rs - 1;
+      tds.push({col, cs, html: "<td class=\"" + al + "%CM%\"" + (cs > 1 ? " colspan=" + cs : "") + (rs > 1 ? " rowspan=" + rs : "") + ">" + inline(t, ctx) + "</td>"});
+      col += cs;
+    }
+    trs.push({cls, tds, cm: new Set()});
+  }
+  for (const tr of trs) html += "<tr class=\"" + tr.cls.trim() + "\">" + tr.tds.map(td => td.html.replace("%CM%", tr.cm.has(td.col) ? " cm" : "")).join("") + "</tr>";
+  return html + "</table>";
+}
+
+function parse(text) {
+  const lines = text.split("\n");
+  let start = lines.findIndex(l => /\\begin\{document\}/.test(l)); start = start < 0 ? 0 : start + 1;
+  let end = lines.findIndex(l => /\\end\{document\}/.test(l)); if (end < 0) end = lines.length;
+  const blocks = []; let cur = null;
+  const flush = () => { if (cur) { blocks.push(cur); cur = null; } };
+  let inBib = false, mainText = false;
+  for (let i = start; i < end; i++) {
+    const line = stripComments(lines[i]), tr = line.trim();
+    let m;
+    if (cur && cur.env) {
+      cur.text += line + "\n";
+      cur.to = i;
+      if (new RegExp("\\\\end\\{" + cur.env.replace("*", "\\*") + "\\}").test(line)) { cur.to = i; flush(); }
+      continue;
+    }
+    if ((m = /^\\begin\{(figure\*?|table\*?|equation\*?|align\*?|gather\*?|itemize|enumerate|abstract|highlights|keyword)\}/.exec(tr))) {
+      flush(); cur = {type: "env", env: m[1], text: line + "\n", from: i, to: i};
+      if (new RegExp("\\\\end\\{" + m[1].replace("*", "\\*") + "\\}").test(line)) flush();
+      continue;
+    }
+    if (/^\\begin\{thebibliography\}/.test(tr)) { flush(); inBib = true; mainText = false; continue; }
+    if (/^\\end\{thebibliography\}/.test(tr)) { flush(); inBib = false; continue; }
+    if ((m = /^\\(section|subsection|subsubsection|paragraph)(\*?)\s*\{/.exec(tr))) {
+      flush(); mainText = !inBib; const [g] = group(tr, tr.indexOf("{"));
+      blocks.push({type: "head", level: m[1], star: !!m[2], text: g, labelText: tr, from: i, to: i}); continue;
+    }
+    if (/^\\appendix\s*$/.test(tr)) { flush(); blocks.push({type: "appendix", from: i, to: i}); continue; }
+    if ((m = /^\\counterwithin\{(table|figure)\}\{section\}\s*$/.exec(tr))) {
+      flush(); blocks.push({type: "counterwithin", counter: m[1], from: i, to: i}); continue;
+    }
+    // elsarticle title-prefix corrections; numbering above already uses A/B.
+    if (tr === "\\labelformat{section}{\\Alph{section}}" ||
+        tr === "\\renewcommand{\\thesubsection}{\\Alph{section}.\\arabic{subsection}}") { flush(); continue; }
+    if (/^(?:\\label\{[^}]+\}\s*)+$/.test(tr) && !cur && blocks.length && blocks[blocks.length - 1].type === "head") {
+      blocks[blocks.length - 1].labelText += tr; blocks[blocks.length - 1].to = i; continue;
+    }
+    if (/^\\(maketitle|tableofcontents|clearpage|newpage|linenumbers|begin\{frontmatter\}|end\{frontmatter\}|bibliographystyle\{.*\}|bibliography\{.*\})\s*$/.test(tr)) { flush(); continue; }
+    if ((m = /^\\(title|author|affiliation|address|ead|cortext|fntext)\b/.exec(tr))) { flush(); blocks.push({type: "front", kind: m[1], text: tr, from: i, to: i}); continue; }
+    if (tr === "") { flush(); continue; }
+    if (inBib && /^\\bibitem/.test(tr)) { flush(); cur = {type: "bib", text: line, from: i, to: i}; continue; }
+    if (!cur) cur = {type: inBib ? "bib" : "para", text: line, from: i, to: i, mainText};
+    else { cur.text += " " + line; cur.to = i; }
+  }
+  flush();
+  return blocks;
+}
+function render(text, reviewForBlock) {
+  const blocks = parse(text);
+  const ctx = {labels: {}, bib: {}};
+  const cnt = {section: 0, subsection: 0, subsubsection: 0, figure: 0, table: 0, equation: 0, bib: 0};
+  const outline = [];
+  let inAppendix = false, appendixIndex = 0, sectionPrefix = "0";
+  const sectionReset = new Set();
+  // pass 1: numbering and labels
+  for (const b of blocks) {
+    let num = null;
+    if (b.type === "counterwithin") { sectionReset.add(b.counter); continue; }
+    if (b.type === "appendix") {
+      inAppendix = true; appendixIndex = 0; sectionPrefix = "";
+      cnt.section = cnt.subsection = cnt.subsubsection = cnt.equation = 0;
+      continue;
+    }
+    if (b.type === "head") {
+      if (!b.star) {
+        if (b.level === "section") {
+          cnt.section++; cnt.subsection = cnt.subsubsection = 0;
+          sectionPrefix = inAppendix ? String.fromCharCode(65 + appendixIndex++) : "" + cnt.section;
+          num = sectionPrefix;
+          if (inAppendix) { cnt.equation = 0; b.displayNum = "Appendix " + num + "."; }
+          for (const counter of sectionReset) cnt[counter] = 0;
+        }
+        else if (b.level === "subsection") { cnt.subsection++; cnt.subsubsection = 0; num = sectionPrefix + "." + cnt.subsection; }
+        else if (b.level === "subsubsection") { cnt.subsubsection++; num = sectionPrefix + "." + cnt.subsection + "." + cnt.subsubsection; }
+      }
+      b.num = num;
+      if (b.level !== "paragraph") outline.push({line: b.from, label: (b.level === "section" ? "" : "\u2003") + (num ? (b.displayNum || num) + " " : "") + b.text.replace(/\\[a-zA-Z]+|[{}$]/g, "")});
+    } else if (b.type === "env") {
+      const base = b.env.replace("*", "");
+      if (base === "figure") num = ++cnt.figure;
+      else if (base === "table") num = ++cnt.table;
+      else if (base === "equation" && !b.env.endsWith("*")) num = ++cnt.equation;
+      if (num !== null && (inAppendix || sectionReset.has(base))) num = sectionPrefix + "." + num;
+      b.num = num;
+    } else if (b.type === "bib") {
+      const m = /\\bibitem(?:\[[^\]]*\])?\{([^}]*)\}/.exec(b.text);
+      if (m) { ctx.bib[m[1]] = ++cnt.bib; b.num = cnt.bib; }
+    }
+    if (b.type !== "bib") { const re = /\\label\{([^}]*)\}/g; let m; while ((m = re.exec(b.labelText || b.text))) if (num !== null) ctx.labels[m[1]] = num; }
+  }
+  // pass 2: html
+  let html = "", bibOpen = false, auOpen = false;
+  let correspondence = "", afterAuthors = null;
+  const isDisplay = b => b && /^(equation|align|gather)\*?$/.test(b.env || "");
+  blocks.forEach((b, idx) => {
+    if (b.type === "appendix" || b.type === "counterwithin") return;
+    const review = ctx.review = reviewForBlock ? reviewForBlock(idx) : null;
+    let inner = "";
+    if (b.type === "head") {
+      const tag = b.level === "section" ? "h2" : "h3";
+      inner = "<" + tag + ">" + (b.num ? (b.displayNum || b.num) + "\u2003" : "") + inline(b.text, ctx) + "</" + tag + ">";
+    } else if (b.type === "front") {
+      let t = b.text.slice(b.kind.length + 1), opt = "";
+      while (t[0] === "[") {
+        const k = t.indexOf("]");
+        if (k < 0) { opt = t.slice(1); t = ""; break; }  // "[" typed, "]" not yet: stop here
+        opt = t.slice(1, k); t = t.slice(k + 1);
+      }
+      let g = group(t, 0)[0];
+      if (b.kind === "title") inner = "<h1>" + inline(g, ctx) + "</h1>";
+      else if (b.kind === "author") inner = "<span class=\"fm au\">" + inline(g, ctx) + (opt ? "<sup>" + escHtml(opt) + "</sup>" : "") + "</span>";
+      else if (b.kind === "cortext") inner = "<p class=\"fm\">* " + inline(g, ctx) + "</p>";
+      else if (b.kind === "ead") inner = "<p class=\"fm\">" + inline(g, ctx) + "</p>";
+      else { g = g.replace(/(organization|addressline|city|postcode|state|country)\s*=\s*/g, "").replace(/[{}]/g, ""); inner = "<p class=\"fm\">" + (opt ? "<sup>" + escHtml(opt) + "</sup> " : "") + inline(g, ctx) + "</p>"; }
+    } else if (b.type === "para") {
+      inner = "<p>" + inline(b.text, ctx) + "</p>";
+    } else if (b.type === "bib") {
+      const t = b.text.replace(/\\bibitem(?:\[[^\]]*\])?\{[^}]*\}\s*/, "");
+      inner = (b.num === 1 ? "<h2>References</h2>" : "") + "<div class=\"bib\"><p>[" + (b.num || "?") + "]\u2002" + inline(t, ctx) + "</p></div>";
+    } else {
+      const base = b.env.replace("*", "");
+      const body = b.text.replace(/\\begin\{[^}]*\}(\[[^\]]*\])?/, "").replace(new RegExp("\\\\end\\{" + b.env.replace("*", "\\*") + "\\}\\s*$"), "");
+      const capAt = body.indexOf("\\caption");
+      const cap = capAt >= 0 ? group(body, body.indexOf("{", capAt))[0] : "";
+      if (base === "equation" || base === "align" || base === "gather") {
+        let m = body.replace(/\\label\{[^}]*\}/g, "").trim();
+        if (base === "align") m = "\\begin{aligned}" + m + "\\end{aligned}";
+        if (base === "gather") m = "\\begin{gathered}" + m + "\\end{gathered}";
+        inner = "<div class=\"eq\"><span class=\"m\">" + tex2html(m, true) + "</span><span class=\"n\">" + (b.num ? "(" + b.num + ")" : "") + "</span></div>";
+      } else if (base === "figure") {
+        const imgs = [...body.matchAll(/\\includegraphics(?:\[([^\]]*)\])?\{([^}]*)\}/g)].map(([, opts, file]) => {
+          const src = /\.[^./]+$/.test(file) ? file : file + ".png";
+          const w = /width\s*=\s*([\d.]*)\s*\\(?:line|text|column)width/.exec(opts || "");
+          const size = w ? ' style="max-width:' + Math.min(100, (parseFloat(w[1]) || 1) * 100) + '%"' : "";
+          return '<img src="' + escHtml(src) + '" alt=""' + size + '>';
+        }).join("");
+        inner = "<figure>" + imgs + "<figcaption><b>Fig. " + b.num + ".</b> " + inline(cap, ctx) + "</figcaption></figure>";
+      } else if (base === "table") {
+        const caption = inline(cap, ctx);
+        const tm = /\\begin\{(tabular\*?)\}\s*/.exec(body);
+        let tab = "";
+        if (tm) {
+          const fullWidth = tm[1] === "tabular*";
+          let specStart = tm.index + tm[0].length;
+          if (fullWidth) [, specStart] = group(body, specStart);
+          while (/\s/.test(body.charAt(specStart))) specStart++;
+          const [spec, after] = group(body, specStart);
+          const tend = body.indexOf("\\end{" + tm[1] + "}", after);
+          if (after > specStart && tend >= after) tab = tabular(body.slice(after, tend), spec, ctx, fullWidth);
+        }
+        const nAt = body.indexOf("\\tablenote");
+        const note = nAt >= 0 ? group(body, body.indexOf("{", nAt))[0] : "";
+        inner = "<div class=\"tbl\"><div class=\"tcap\"><b>Table " + b.num + ".</b> " + caption + "</div>" + tab + (note ? "<div class=\"tnote\">" + inline(note, ctx) + "</div>" : "") + "</div>";
+      } else if (base === "itemize" || base === "enumerate") {
+        const items = body.split(/\\item\b/).slice(1).map(x => "<li>" + inline(x.trim(), ctx) + "</li>").join("");
+        inner = (base === "itemize" ? "<ul>" : "<ol>") + items + (base === "itemize" ? "</ul>" : "</ol>");
+      } else if (base === "highlights") {
+        const items = body.split(/\\item\b/).slice(1).map(x => "<li>" + inline(x.trim(), ctx) + "</li>").join("");
+        inner = "<h2>Highlights</h2><ul>" + items + "</ul>";
+      } else if (base === "keyword") {
+        inner = "<p><b>Keywords:</b> " + inline(body.replace(/\\sep\b/g, ";").replace(/\s+;/g, ";").trim(), ctx) + "</p>";
+      } else if (base === "abstract") {
+        inner = "<h2>Abstract</h2><p>" + inline(body, ctx) + "</p>";
+      }
+    }
+    // Keep the authors together even when correspondence commands appear between them.
+    const isAu = b.type === "front" && b.kind === "author";
+    const isContact = b.type === "front" && (b.kind === "cortext" || b.kind === "ead");
+    if (isAu && !auOpen) { html += "<div class=\"authors\">"; auOpen = true; }
+    if (!isAu && !isContact && auOpen) {
+      html += "</div>";
+      auOpen = false;
+      afterAuthors = html.length;
+    }
+    const prev = blocks[idx - 1], next = blocks[idx + 1];
+    const classes = ["blk"];
+    if (isAu) classes.push("aublk");
+    if (b.env === "abstract") classes.push("abstract");
+    if (b.env === "keyword") classes.push("keyword");
+    if (b.kind === "affiliation" || b.kind === "address") classes.push("affiliation");
+    if (b.mainText || b.env === "abstract" || b.env === "keyword") classes.push("main-text");
+    if (b.type === "para" && isDisplay(next) && b.to + 1 === next.from) classes.push("before-display");
+    if (isDisplay(b) && isDisplay(prev) && prev.to + 1 === b.from) classes.push("joined-display");
+    if (review) {
+      classes.push("review-block");
+      if (review.whole) classes.push("review-whole");
+      inner = review.finish(inner, isDisplay(b));
+    }
+    const blockHtml = "<div class=\"" + classes.join(" ") + "\" data-i=\"" + idx + "\" data-from=\"" + b.from + "\" data-to=\"" + b.to + "\"" +
+      (review ? ' data-review-ids="' + review.ids + '"' : "") + ">" + inner + "</div>";
+    if (isContact) correspondence += blockHtml;
+    else html += blockHtml;
+  });
+  if (auOpen) {
+    html += "</div>";
+    afterAuthors = html.length;
+  }
+  if (correspondence) {
+    const at = afterAuthors ?? html.length;
+    html = html.slice(0, at) + correspondence + html.slice(at);
+  }
+  ctx.review = null;
+  return {html, blocks, outline, ctx};
+}
+
+/* ---------- block alignment and word-level review ---------- */
+function reviewBlocks(text) {
+  const lines = text.split("\n"), offsets = [0];
+  for (const line of lines) offsets.push(Math.min(text.length, offsets.at(-1) + line.length + 1));
+  const parsed = parse(text), result = [];
+  let cursor = 0, scope = "";
+  function add(from, to, index, kind, label = "") {
+    const raw = text.slice(from, to);
+    const words = new Set(raw.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+    result.push({from, to, index, kind, label, scope, raw, words});
+  }
+  parsed.forEach((b, index) => {
+    const from = offsets[b.from], limit = parsed[index + 1]?.from ?? lines.length;
+    let end = b.to + 1;
+    while (end < limit && !lines[end].trim()) end++;
+    if (from > cursor) add(cursor, from, null, "gap");
+    const label = /\\(?:label|bibitem)\{([^}]+)\}/.exec(b.labelText || b.text)?.[1] || "";
+    if (b.type === "head") scope = label || b.text;
+    cursor = offsets[end];
+    add(from, cursor, index, b.env || b.level || b.kind || b.type, label);
+  });
+  if (cursor < text.length) add(cursor, text.length, null, "gap");
+  return result;
+}
+
+// Monotone alignment. A zero score leaves an item available for insertion or deletion.
+function reviewAlign(before, after, score) {
+  const width = after.length + 1, matrix = new Float64Array((before.length + 1) * width);
+  for (let i = before.length - 1; i >= 0; i--) {
+    for (let j = after.length - 1; j >= 0; j--) {
+      const p = i * width + j, weight = score(before[i], after[j]);
+      matrix[p] = Math.max(matrix[p + width], matrix[p + 1], weight + matrix[p + width + 1]);
+    }
+  }
+  const matches = [];
+  for (let i = 0, j = 0; i < before.length && j < after.length;) {
+    const p = i * width + j, weight = score(before[i], after[j]);
+    if (weight > 0 && matrix[p] === weight + matrix[p + width + 1]) matches.push([i++, j++]);
+    else if (matrix[p + width] >= matrix[p + 1]) i++;
+    else j++;
+  }
+  return matches;
+}
+
+function reviewBlockScore(a, b) {
+  if (a.kind !== b.kind) return 0;
+  if (a.raw === b.raw) return 5;
+  if (a.label && b.label) return a.label === b.label ? 4 : 0;
+  if (a.scope !== b.scope && a.kind === "para") return 0;
+  let common = 0;
+  for (const word of a.words) if (b.words.has(word)) common++;
+  const size = a.words.size + b.words.size;
+  const similarity = size ? 2 * common / size : 0;
+  return similarity >= .35 ? similarity : 0;
+}
+
+// Preserve whitespace and punctuation for lossless restore. Keep inline math and
+// balanced TeX commands together so the preview can render them with KaTeX.
+function reviewWords(text) {
+  const tokens = [];
+  const pattern = /\$\$(?:\\[\s\S]|[^$\\]|\$(?!\$))*\$\$|\$(?:\\[\s\S]|[^$\\])*\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\\(?:[a-zA-Z]+\*?|[\s\S])|[\p{L}\p{N}]+(?:[.’'-][\p{L}\p{N}]+)*|[ \t]+|\r?\n|---?|[\s\S]/gu;
+  for (let match; (match = pattern.exec(text));) {
+    let end = pattern.lastIndex;
+    if (/^\\[a-zA-Z]/.test(match[0])) {
+      if (text[end] === "[") {
+        const close = text.indexOf("]", end);
+        if (close >= 0) end = close + 1;
+      }
+      while (text[end] === "{") end = group(text, end)[1];
+      pattern.lastIndex = Math.min(end, text.length);
+    }
+    tokens.push({at: match.index, text: text.slice(match.index, end)});
+  }
+  return tokens;
+}
+
+function reviewWordRuns(before, after) {
+  const old = reviewWords(before), cur = reviewWords(after);
+  let prefix = 0, oldEnd = old.length, curEnd = cur.length;
+  while (prefix < oldEnd && prefix < curEnd && old[prefix].text === cur[prefix].text) prefix++;
+  while (oldEnd > prefix && curEnd > prefix && old[oldEnd - 1].text === cur[curEnd - 1].text) {
+    oldEnd--; curEnd--;
+  }
+  const matches = (oldEnd - prefix) * (curEnd - prefix) > 1000000 ? [] :
+    reviewAlign(old.slice(prefix, oldEnd), cur.slice(prefix, curEnd),
+      (a, b) => a.text !== b.text ? 0 : /\S/.test(a.text) ? 3 : 1)
+      .map(([a, b]) => [a + prefix, b + prefix]);
+  const runs = [];
+  let i = prefix, j = prefix;
+  for (const [a, b] of [...matches, [oldEnd, curEnd]]) {
+    if (a !== i || b !== j) {
+      runs.push({oldFrom: old[i]?.at ?? before.length, oldTo: old[a]?.at ?? before.length,
+                 from: cur[j]?.at ?? after.length, to: cur[b]?.at ?? after.length});
+    }
+    i = a + 1; j = b + 1;
+  }
+  return runs;
+}
+
+function reviewChanges(base, text) {
+  const old = reviewBlocks(base), cur = reviewBlocks(text), changes = [], instances = new Map();
+  function add(a, b, anchor, runs) {
+    const groups = [];
+    for (const run of runs) {
+      const last = groups.at(-1), bridge = last ? b.raw.slice(last.at(-1).to, run.from) : "";
+      if (last && !bridge.includes("\n") && reviewWords(bridge).filter(t => /\p{L}|\p{N}/u.test(t.text)).length < 4) last.push(run);
+      else groups.push([run]);
+    }
+    for (const groupRuns of groups) {
+      const first = groupRuns[0], last = groupRuns.at(-1);
+      const before = a ? a.raw.slice(first.oldFrom, last.oldTo) : "";
+      const after = b ? b.raw.slice(first.from, last.to) : "";
+      const left = a ? a.raw.slice(0, first.oldFrom).trimEnd().split(/\s+/).slice(-3).join(" ") : "";
+      const right = a ? a.raw.slice(last.oldTo).trimStart().split(/\s+/).slice(0, 3).join(" ") : "";
+      const key = JSON.stringify([(a || b).scope, (a || b).label, (a || b).kind, left, before, after, right]);
+      let hash = 2166136261;
+      for (let k = 0; k < key.length; k++) hash = Math.imul(hash ^ key.charCodeAt(k), 16777619);
+      const idPrefix = (hash >>> 0).toString(36), ordinal = (instances.get(idPrefix) || 0) + 1;
+      instances.set(idPrefix, ordinal);
+      changes.push({id: idPrefix + "-" + ordinal, from: anchor + first.from, to: anchor + last.to,
+        index: b?.index, whole: !a && !!b, before, after,
+        runs: groupRuns.map(r => ({from: r.from, to: r.to, at: anchor + r.from, end: anchor + r.to,
+                                   deleted: a ? a.raw.slice(r.oldFrom, r.oldTo) : ""}))});
+    }
+  }
+  const matches = reviewAlign(old, cur, reviewBlockScore);
+  let i = 0, j = 0;
+  for (const [a, b] of [...matches, [old.length, cur.length]]) {
+    if (a - i === 1 && b - j === 1 && old[i].kind === cur[j].kind && old[i].scope === cur[j].scope) {
+      add(old[i], cur[j], cur[j].from, reviewWordRuns(old[i].raw, cur[j].raw));
+    } else {
+      for (let k = i; k < a; k++) add(old[k], null, cur[j]?.from ?? text.length,
+        [{oldFrom: 0, oldTo: old[k].raw.length, from: 0, to: 0}]);
+      for (let k = j; k < b; k++) add(null, cur[k], cur[k].from,
+        [{oldFrom: 0, oldTo: 0, from: 0, to: cur[k].raw.length}]);
+    }
+    if (a < old.length && old[a].raw !== cur[b].raw) {
+      add(old[a], cur[b], cur[b].from, reviewWordRuns(old[a].raw, cur[b].raw));
+    }
+    i = a + 1; j = b + 1;
+  }
+  return {changes, blocks: cur};
+}
+
+// Each inline fragment comes from the current block in source order. Highlight
+// at the source offsets before rendering, leaving HTML and KaTeX markup intact.
+function reviewPreview(review, baselineCtx) {
+  const byBlock = new Map();
+  for (const change of review.changes) {
+    const index = change.index ?? review.blocks.find(b => b.index !== null && b.from >= change.from)?.index
+      ?? review.blocks.filter(b => b.index !== null).at(-1)?.index;
+    if (!byBlock.has(index)) byBlock.set(index, []);
+    byBlock.get(index).push(change);
+  }
+  return index => {
+    const changes = byBlock.get(index);
+    if (!changes) return null;
+    const block = review.blocks.find(b => b.index === index);
+    const source = block.raw.split("\n").map(line => stripComments(line).padEnd(line.length)).join(" ");
+    const runs = changes.flatMap(change => change.runs.map(run => ({...run, change, shown: false})));
+    let offset = 0;
+    const addition = (id, html) => '<mark class="review-added" data-change="' + id + '">' + html + '</mark>';
+    const deletion = (id, html) => '<del class="review-deleted" data-change="' + id + '">' + html + '</del>';
+    return {
+      ids: changes.map(c => c.id).join(" "),
+      whole: changes.some(c => c.whole),
+      inline(fragment, ctx) {
+        if (!fragment || this.whole) return renderInline(fragment, ctx);
+        let start = source.indexOf(fragment.replace(/\n/g, " "), offset);
+        if (start < 0) start = source.indexOf(fragment.replace(/\n/g, " "));
+        if (start < 0) return renderInline(fragment, ctx);
+        const end = start + fragment.length;
+        offset = end;
+        let html = "", position = start;
+        for (const run of runs) {
+          if (run.change.index !== index || run.from < start || run.to > end || run.from > end) continue;
+          html += renderInline(fragment.slice(position - start, run.from - start), ctx);
+          if (run.deleted.trim()) html += deletion(run.change.id, renderInline(run.deleted, baselineCtx));
+          if (run.to > run.from) html += addition(run.change.id,
+            renderInline(fragment.slice(run.from - start, run.to - start), ctx));
+          position = run.to;
+          run.shown = true;
+        }
+        return html + renderInline(fragment.slice(position - start), ctx);
+      },
+      finish(html, display) {
+        if (!this.whole && display && runs.some(run => run.to > run.from)) {
+          html = '<div class="review-added" data-change="' + changes[0].id + '">' + html + '</div>';
+        }
+        const fallback = runs.filter(run => !run.shown && run.deleted.trim())
+          .map(run => deletion(run.change.id, escHtml(run.deleted.trim()))).join(" ");
+        return html + (fallback ? '<div class="review-removed-source">' + fallback + '</div>' : "");
+      }
+    };
+  };
+}
+
+/* ---------- review controls and source markers ---------- */
+let reviewBase = null, reviewActive = false, reviewModel = null, reviewText = null;
+let reviewKept = new Set(), reviewIndex = -1, reviewMarks = [], reviewTimer = null, keeping = false;
+
+function setReviewStatus(message) { $("reviewStatus").textContent = message; }
+
+function markReviewSelection(scroll = false) {
+  const list = reviewModel?.changes ?? [], change = list[reviewIndex];
+  const done = list.filter(c => reviewKept.has(c.id)).length;
+  $("reviewCount").textContent = "Change " + (change ? reviewIndex + 1 : 0) + " / " + list.length;
+  $("reviewProgress").textContent = "Reviewed " + done + " · Left " + (list.length - done);
+  $("reviewPrev").disabled = reviewIndex <= 0;
+  $("reviewNext").disabled = reviewIndex >= list.length - 1;
+  $("reviewKeep").disabled = !change || keeping || reviewKept.has(change.id);
+  $("reviewKeep").textContent = change && reviewKept.has(change.id) ? "Kept" : "Keep";
+  $("reviewRestore").disabled = !change;
+  $("paper").querySelector(".review-selected")?.classList.remove("review-selected");
+  $("paper").querySelectorAll(".review-selection").forEach(mark => mark.classList.remove("review-selection"));
+  if (!change) return;
+  const block = $("paper").querySelector('[data-review-ids~="' + change.id + '"]');
+  block?.classList.add("review-selected");
+  block?.querySelectorAll('[data-change="' + change.id + '"]').forEach(mark => mark.classList.add("review-selection"));
+  if (!scroll) return;
+  const pos = cm.posFromIndex(change.from);
+  cm.setCursor(pos);
+  cm.scrollIntoView(pos, Math.floor(cm.getScrollInfo().clientHeight * .24));
+  if (block) {
+    const right = $("right"), mark = block.querySelector('[data-change="' + change.id + '"]:not(.review-deleted)') ||
+      ($("reviewShowDeleted").checked && block.querySelector('[data-change="' + change.id + '"]')) || block;
+    right.scrollTop += mark.getBoundingClientRect().top - right.getBoundingClientRect().top - right.clientHeight * .22;
+  }
+}
+
+function getReviewModel(text) {
+  if (text === reviewText) return;
+  const selected = reviewModel?.changes[reviewIndex];
+  reviewText = text;
+  reviewModel = reviewChanges(reviewBase.text, text);
+  const list = reviewModel.changes;
+  const match = selected ? list.findIndex(c => c.id === selected.id) : -1;
+  reviewIndex = match >= 0 ? match : Math.min(Math.max(reviewIndex, 0), list.length - 1);
+  cm.operation(() => {
+    reviewMarks.forEach(mark => mark.clear());
+    reviewMarks = [];
+    for (const change of list) {
+      for (const run of change.runs) {
+        const at = cm.posFromIndex(run.at);
+        if (run.end > run.at) {
+          reviewMarks.push(cm.markText(at, cm.posFromIndex(run.end), {className: "review-added"}));
+        }
+        if (run.deleted.trim()) {
+          const widget = document.createElement("span");
+          widget.className = "review-deleted";
+          widget.textContent = run.deleted.trim();
+          widget.setAttribute("contenteditable", "false");
+          widget.title = "Baseline text";
+          reviewMarks.push(cm.setBookmark(at, {widget, insertLeft: true}));
+        }
+      }
+    }
+  });
+}
+
+function queueReviewRender() {
+  clearTimeout(reviewTimer);
+  reviewTimer = setTimeout(() => doRender(), 180);
+}
+
+async function toggleReview() {
+  const button = $("btnReview");
+  if (!reviewActive) {
+    button.disabled = true;
+    try {
+      const [baseResponse, stateResponse] = await Promise.all([
+        fetch("/api/review/baseline"), fetch("/api/review/state")
+      ]);
+      const base = await baseResponse.json(), state = await stateResponse.json();
+      if (!baseResponse.ok || !stateResponse.ok || base.sha256 !== state.baseline) {
+        throw new Error(base.error || state.error || "The review baseline changed, please retry");
+      }
+      reviewBase = {...base, ctx: render(base.text).ctx};
+      reviewKept = new Set(state.kept);
+      reviewActive = true;
+    } catch (error) {
+      setReviewStatus("Cannot start review: " + error.message);
+      return;
+    } finally {
+      button.disabled = false;
+    }
+  } else {
+    reviewActive = false;
+    clearTimeout(reviewTimer);
+    cm.operation(() => reviewMarks.forEach(mark => mark.clear()));
+    reviewMarks = [];
+    reviewModel = reviewText = null;
+    reviewIndex = -1;
+  }
+  try { localStorage.setItem("latexEditor.review", reviewActive ? "on" : "off"); } catch (e) {}
+  setReviewStatus("");
+  $("reviewBar").hidden = !reviewActive;
+  button.setAttribute("aria-pressed", String(reviewActive));
+  doRender();
+  if (reviewActive) markReviewSelection(true);
+}
+
+function navigateReview(step) {
+  doReviewRenderIfNeeded();
+  if (!reviewActive || !reviewModel.changes.length) return;
+  const next = reviewIndex + step;
+  if (next >= 0 && next < reviewModel.changes.length) {
+    reviewIndex = next;
+    setReviewStatus("");
+    markReviewSelection(true);
+  }
+}
+
+function doReviewRenderIfNeeded() {
+  if (reviewActive && cm.getValue() !== reviewText) doRender();
+}
+
+function selectedReviewChange() {
+  const visible = reviewModel?.changes[reviewIndex];
+  doReviewRenderIfNeeded();
+  const change = reviewModel?.changes[reviewIndex];
+  if (change?.id !== visible?.id) {
+    setReviewStatus("The change list was updated; check the current change and try again");
+    return null;
+  }
+  return change;
+}
+
+async function keepReviewChange() {
+  const change = selectedReviewChange();
+  if (!change || keeping) return;
+  const digest = reviewBase.sha256;
+  keeping = true;
+  markReviewSelection();
+  try {
+    const response = await fetch("/api/review/state", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({baseline: digest, keep: change.id})});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || response.status);
+    if (reviewBase.sha256 === digest) reviewKept = new Set(result.kept);
+    if (reviewActive) setReviewStatus("");
+  } catch (error) {
+    if (reviewActive) setReviewStatus("Keep failed: " + error.message);
+  } finally {
+    keeping = false;
+    if (reviewActive) markReviewSelection();
+  }
+}
+
+function restoreReviewChange() {
+  const change = selectedReviewChange();
+  if (!change) return;
+  if (conflict) { setReviewStatus("Resolve the save conflict first"); return; }
+  const text = cm.getValue();
+  if (text.slice(change.from, change.to) !== change.after) {
+    setReviewStatus("The change moved; please retry");
+    return;
+  }
+  cm.replaceRange(change.before, cm.posFromIndex(change.from), cm.posFromIndex(change.to), "+reviewRestore");
+  doRender();
+  markReviewSelection(true);
+  clearTimeout(saveTimer);
+  void save(false);
+}
+
+/* ---------- editor wiring ---------- */
+let cm, version = null, savedText = "", blocks = [], saveTimer = null, loading = false, follow = true, saving = false, conflict = false, activeIdx = -1;
+const setStatus = (t, cls) => { const s = $("status"); s.textContent = t; s.className = cls || ""; };
+// The preview is rebuilt only on request (button or Ctrl/Cmd+Enter) and after loading from disk.
+function markStale() { const b = $("btnRender"); b.classList.add("stale"); b.textContent = "Render ●"; }
+function doRender() {
+  const right = $("right"), keep = right.scrollTop;
+  const text = cm.getValue();
+  let r;
+  try {
+    if (reviewActive) getReviewModel(text);
+    r = render(text, reviewActive ? reviewPreview(reviewModel, reviewBase.ctx) : null);
+  }
+  catch (e) { setStatus("Preview error: " + e.message, "err"); return; }
+  const b = $("btnRender"); b.classList.remove("stale"); b.textContent = "Render";
+  blocks = r.blocks;
+  $("paper").innerHTML = r.html;
+  $("paper").classList.toggle("hide-deletions", reviewActive && !$("reviewShowDeleted").checked);
+  right.scrollTop = keep;
+  const sel = $("outline"), prev = sel.value;
+  sel.innerHTML = "<option value=\"\">Sections…</option>" + r.outline.map(o => "<option value=\"" + o.line + "\">" + escHtml(o.label) + "</option>").join("");
+  const body = cm.getValue().replace(/\\begin\{thebibliography\}[\s\S]*/, "").replace(/%.*$/gm, "").replace(/\\(begin|end|label|ref|eqref|cite|includegraphics)(\[[^\]]*\])?\{[^}]*\}/g, " ").replace(/\$[^$]*\$/g, " x ").replace(/\\[a-zA-Z]+/g, " ");
+  $("count").textContent = (body.match(/[A-Za-z0-9][A-Za-z0-9'’.-]*/g) || []).length + " words";
+  activeIdx = -1; markActive(false);
+  if (reviewActive) markReviewSelection();
+  numberLines();
+  $("paper").querySelectorAll("img").forEach(im => { if (!im.complete) im.addEventListener("load", scheduleNumber, {once: true}); });
+}
+/* ---------- continuous line numbers (like the lineno package) ---------- */
+let lineNums = true, dblSpace = true, numTimer = null;
+const LN_SEL = ".blk > h1, .authors, .blk > p.fm, .blk.keyword > p, .main-text > p, .blk > h2, .blk > h3, .bib > p, .bib > h2, .blk > ul > li, .blk > ol > li";
+function scheduleNumber() { clearTimeout(numTimer); numTimer = setTimeout(numberLines, 150); }
+function numberLines() {
+  const paper = $("paper");
+  paper.querySelectorAll(".ln").forEach(e => e.remove());
+  paper.classList.toggle("lnon", lineNums);
+  if (!lineNums) return;
+  const P = paper.getBoundingClientRect(), y0 = P.top + paper.clientTop;
+  const frag = document.createDocumentFragment(), range = document.createRange();
+  let n = 0;
+  const put = mid => { const s = document.createElement("span"); s.className = "ln"; s.textContent = ++n; s.style.top = (mid - y0 - 6) + "px"; frag.appendChild(s); };
+  for (const el of paper.querySelectorAll(LN_SEL)) {
+    if (el.parentElement && el.parentElement.closest(LN_SEL)) continue;  // counted with its container
+    if (el.offsetParent === null) continue;
+    const tol = (parseFloat(getComputedStyle(el).lineHeight) || 24) * 0.5;
+    // Text-node rects only; plain text sets the label height, math only where a line has no plain text.
+    const items = [], tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let t = tw.nextNode(); t; t = tw.nextNode()) {
+      if (!t.nodeValue.trim()) continue;
+      const math = !!t.parentElement.closest(".katex");
+      range.selectNodeContents(t);
+      for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0) items.push({m: (r.top + r.bottom) / 2, math});
+    }
+    items.sort((a, b) => a.m - b.m);
+    let g = -1e9, grp = [];
+    const flush = () => { if (!grp.length) return; const txt = grp.filter(x => !x.math), use = txt.length ? txt : grp; put(use.reduce((s, x) => s + x.m, 0) / use.length); grp = []; };
+    for (const it of items) { if (it.m > g + tol) { flush(); g = it.m; } grp.push(it); }
+    flush();
+  }
+  paper.appendChild(frag);
+}
+function applyView() {
+  $("paper").classList.toggle("dbl", dblSpace);
+  $("btnLn").textContent = "Line numbers: " + (lineNums ? "on" : "off");
+  $("btnDbl").textContent = "Wide spacing: " + (dblSpace ? "on" : "off");
+  try { localStorage.setItem("latexEditor.view", JSON.stringify({lineNums, dblSpace})); } catch (e) {}
+  numberLines();
+}
+function blockAtLine(line) {
+  let best = -1;
+  for (let i = 0; i < blocks.length; i++) { if (blocks[i].from <= line) best = i; else break; }
+  return best;
+}
+function markActive(scroll) {
+  const idx = blockAtLine(cm.getCursor().line);
+  if (idx === activeIdx) return;
+  document.querySelectorAll("#paper .blk.active").forEach(e => e.classList.remove("active"));
+  activeIdx = idx;
+  const el = document.querySelector("#paper .blk[data-i=\"" + idx + "\"]");
+  if (!el) return;
+  el.classList.add("active");
+  if (scroll && follow) {
+    const right = $("right"), r = el.getBoundingClientRect(), R = right.getBoundingClientRect();
+    if (r.top < R.top + 40 || r.bottom > R.bottom - 40) right.scrollTop += r.top - R.top - R.height * 0.3;
+  }
+}
+async function load() {
+  const r = await (await fetch("/api/load")).json();
+  version = r.version; savedText = r.text; if (r.name) { $("docName").textContent = r.name; document.title = r.name + " · LaTeX web editor"; }
+  loading = true; cm.setValue(r.text); loading = false; cm.clearHistory();
+  conflict = false; $("conflict").style.display = "none";
+  setStatus("Loaded");
+  doRender();
+}
+async function save(force) {
+  if (saving) return;
+  const text = cm.getValue();
+  if (text === savedText && !force) { setStatus("Saved"); return; }
+  if (conflict && !force) return;
+  saving = true; setStatus("Saving…", "dirty");
+  try {
+    const res = await fetch("/api/save", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text, base: version, force: !!force})});
+    const j = await res.json();
+    if (res.status === 409) { conflict = true; $("conflict").style.display = "block"; setStatus("Not saved: the file changed on disk", "err"); }
+    else if (!res.ok) setStatus("Save failed: " + (j.error || res.status), "err");
+    else { version = j.version; savedText = text; conflict = false; $("conflict").style.display = "none"; setStatus("Saved " + new Date().toLocaleTimeString()); }
+  } catch (e) { setStatus("Save failed: local server unreachable", "err"); }
+  saving = false;
+  if (cm.getValue() !== savedText && !conflict) scheduleSave();
+}
+function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(() => save(false), 1500); }
+async function poll() {
+  try {
+    const j = await (await fetch("/api/version")).json();
+    if (j.version !== version && !saving) {
+      if (cm.getValue() === savedText) { const cur = cm.getCursor(), sc = cm.getScrollInfo(); await load(); cm.setCursor(cur); cm.scrollTo(sc.left, sc.top); setStatus("Loaded the newer version from disk"); }
+      else { conflict = true; $("conflict").style.display = "block"; setStatus("Not saved: the file changed on disk", "err"); }
+    }
+  } catch (e) {}
+}
+window.addEventListener("DOMContentLoaded", () => {
+  cm = CodeMirror.fromTextArea($("src"), {mode: "stex", lineNumbers: true, lineWrapping: true, indentUnit: 2, tabSize: 2,
+    extraKeys: {"Cmd-S": () => save(false), "Ctrl-S": () => save(false), "Cmd-Enter": () => doRender(), "Ctrl-Enter": () => doRender()}});
+  cm.on("change", () => {
+    if (cm.getValue() !== savedText) setStatus("Modified…", "dirty");
+    if (loading) return;
+    markStale();
+    if (reviewActive) queueReviewRender();
+    scheduleSave();
+  });
+  cm.on("cursorActivity", () => markActive(true));
+  $("paper").addEventListener("click", e => {
+    const b = e.target.closest(".blk"); if (!b || window.getSelection().toString()) return;
+    const line = +b.dataset.from;
+    cm.focus(); cm.setCursor({line, ch: 0});
+    const t = cm.charCoords({line, ch: 0}, "local").top; cm.scrollTo(null, t - cm.getScrollInfo().clientHeight * 0.3);
+  });
+  $("outline").addEventListener("change", e => {
+    if (e.target.value === "") return;
+    const line = +e.target.value; cm.focus(); cm.setCursor({line, ch: 0});
+    cm.scrollTo(null, cm.charCoords({line, ch: 0}, "local").top - 20);
+    const el = document.querySelector("#paper .blk[data-from=\"" + line + "\"]"); if (el) $("right").scrollTop = el.offsetTop - 20;
+    e.target.value = "";
+  });
+  $("btnSave").onclick = () => save(false);
+  $("btnRender").onclick = () => doRender();
+  $("btnReview").onclick = toggleReview;
+  $("reviewPrev").onclick = () => navigateReview(-1);
+  $("reviewNext").onclick = () => navigateReview(1);
+  $("reviewKeep").onclick = keepReviewChange;
+  $("reviewRestore").onclick = restoreReviewChange;
+  $("reviewShowDeleted").onchange = e => {
+    $("paper").classList.toggle("hide-deletions", !e.target.checked);
+    numberLines();
+  };
+  window.addEventListener("keydown", e => {
+    if (reviewActive && e.altKey && e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      e.stopPropagation();
+      navigateReview(e.key === "ArrowUp" ? -1 : 1);
+    }
+  }, true);
+  try { const v = JSON.parse(localStorage.getItem("latexEditor.view") || "{}"); if (typeof v.lineNums === "boolean") lineNums = v.lineNums; if (typeof v.dblSpace === "boolean") dblSpace = v.dblSpace; } catch (e) {}
+  $("paper").classList.toggle("dbl", dblSpace);
+  $("btnLn").textContent = "Line numbers: " + (lineNums ? "on" : "off");
+  $("btnDbl").textContent = "Wide spacing: " + (dblSpace ? "on" : "off");
+  $("btnLn").onclick = () => { lineNums = !lineNums; applyView(); };
+  $("btnDbl").onclick = () => { dblSpace = !dblSpace; applyView(); };
+  window.addEventListener("resize", scheduleNumber);
+  $("btnSync").onclick = e => { follow = !follow; e.target.textContent = "Follow: " + (follow ? "on" : "off"); };
+  $("btnWrap").onclick = e => { const w = !cm.getOption("lineWrapping"); cm.setOption("lineWrapping", w); e.target.textContent = "Wrap: " + (w ? "on" : "off"); };
+  $("btnReload").onclick = () => load();
+  $("btnForce").onclick = () => save(true);
+  // draggable splitter
+  let drag = false;
+  $("split").addEventListener("mousedown", () => { drag = true; document.body.style.userSelect = "none"; });
+  window.addEventListener("mousemove", e => { if (drag) { $("left").style.width = Math.min(85, Math.max(15, e.clientX / window.innerWidth * 100)) + "%"; cm.refresh(); } });
+  window.addEventListener("mouseup", () => { if (drag) scheduleNumber(); drag = false; document.body.style.userSelect = ""; });
+  window.addEventListener("beforeunload", e => { if (cm.getValue() !== savedText) { e.preventDefault(); e.returnValue = ""; } });
+  load().then(() => {
+    let resume = false;
+    try { resume = localStorage.getItem("latexEditor.review") === "on"; } catch (e) {}
+    if (resume && !reviewActive && !$("btnReview").disabled) return toggleReview();
+  }).catch(() => setStatus("Load failed: start serve.py first", "err"));
+  setInterval(poll, 4000);
+});
+</script>
+</body>
+</html>

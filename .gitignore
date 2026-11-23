@@ -1,0 +1,8 @@
+backups/
+build/
+__pycache__/
+*.pyc
+.DS_Store
+*review_state*.json
+*.tex.tmp
+*.json.tmp
