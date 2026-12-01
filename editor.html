@@ -345,6 +345,11 @@ function parse(text) {
   flush();
   return blocks;
 }
+let previewImageVersion = Date.now();
+function refreshPreview() {
+  previewImageVersion++;
+  doRender();
+}
 function render(text, reviewForBlock) {
   const blocks = parse(text);
   const ctx = {labels: {}, bib: {}};
@@ -429,7 +434,9 @@ function render(text, reviewForBlock) {
         inner = "<div class=\"eq\"><span class=\"m\">" + tex2html(m, true) + "</span><span class=\"n\">" + (b.num ? "(" + b.num + ")" : "") + "</span></div>";
       } else if (base === "figure") {
         const imgs = [...body.matchAll(/\\includegraphics(?:\[([^\]]*)\])?\{([^}]*)\}/g)].map(([, opts, file]) => {
-          const src = /\.[^./]+$/.test(file) ? file : file + ".png";
+          const [, path, query = "", fragment = ""] = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(file);
+          const image = /\.[^./]+$/.test(path) ? path : path + ".png";
+          const src = image + query + (query ? "&" : "?") + "v=" + previewImageVersion + fragment;
           const w = /width\s*=\s*([\d.]*)\s*\\(?:line|text|column)width/.exec(opts || "");
           const size = w ? ' style="max-width:' + Math.min(100, (parseFloat(w[1]) || 1) * 100) + '%"' : "";
           return '<img src="' + escHtml(src) + '" alt=""' + size + '>';
@@ -990,7 +997,7 @@ async function poll() {
 }
 window.addEventListener("DOMContentLoaded", () => {
   cm = CodeMirror.fromTextArea($("src"), {mode: "stex", lineNumbers: true, lineWrapping: true, indentUnit: 2, tabSize: 2,
-    extraKeys: {"Cmd-S": () => save(false), "Ctrl-S": () => save(false), "Cmd-Enter": () => doRender(), "Ctrl-Enter": () => doRender()}});
+    extraKeys: {"Cmd-S": () => save(false), "Ctrl-S": () => save(false), "Cmd-Enter": refreshPreview, "Ctrl-Enter": refreshPreview}});
   cm.on("change", () => {
     if (cm.getValue() !== savedText) setStatus("Modified…", "dirty");
     if (loading) return;
@@ -1013,7 +1020,7 @@ window.addEventListener("DOMContentLoaded", () => {
     e.target.value = "";
   });
   $("btnSave").onclick = () => save(false);
-  $("btnRender").onclick = () => doRender();
+  $("btnRender").onclick = refreshPreview;
   $("btnReview").onclick = toggleReview;
   $("reviewPrev").onclick = () => navigateReview(-1);
   $("reviewNext").onclick = () => navigateReview(1);
