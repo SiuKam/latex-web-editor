@@ -447,7 +447,7 @@ function render(text, reviewForBlock) {
           const src = image + query + (query ? "&" : "?") + "v=" + previewImageVersion + fragment;
           const w = /width\s*=\s*([\d.]*)\s*\\(?:line|text|column)width/.exec(opts || "");
           const size = w ? ' style="max-width:' + Math.min(100, (parseFloat(w[1]) || 1) * 100) + '%"' : "";
-          return '<img src="' + escHtml(src) + '" alt=""' + size + '>';
+          return '<img data-image="' + escHtml(file) + '" src="' + escHtml(src) + '" alt=""' + size + '>';
         }).join("");
         inner = "<figure>" + imgs + "<figcaption><b>Fig. " + b.num + ".</b> " + inline(cap, ctx) + "</figcaption></figure>";
       } else if (base === "table") {
@@ -888,8 +888,82 @@ let cm, version = null, savedText = "", blocks = [], saveTimer = null, loading =
 const setStatus = (t, cls) => { const s = $("status"); s.textContent = t; s.className = cls || ""; };
 // The preview is rebuilt only on request (button or Ctrl/Cmd+Enter) and after loading from disk.
 function markStale() { const b = $("btnRender"); b.classList.add("stale"); b.textContent = "Render ●"; }
+// Keep source-line identity across edits made since the preceding render.
+let previewLines = [], restorePreviewAnchor = null;
+function releasePreviewAnchor() { restorePreviewAnchor = null; }
+function capturePreviewAnchor() {
+  const top = $("right").getBoundingClientRect().top;
+  for (const el of $("paper").querySelectorAll(".blk[data-i]")) {
+    const rect = el.getBoundingClientRect();
+    if (!rect.height || rect.bottom <= top) continue;
+    const handle = previewLines[+el.dataset.i];
+    return {
+      line: (handle && cm.getLineNumber(handle)) ?? +el.dataset.from,
+      offset: (rect.top - top) / (previewZoom / 100)
+    };
+  }
+  return null;
+}
+
+function imageSizes(paper) {
+  const sizes = new Map();
+  for (const img of paper.querySelectorAll("img[data-image]")) {
+    // The attributes also survive a second Render before the first one settles.
+    const width = img.naturalWidth || Number(img.getAttribute("width"));
+    const height = img.naturalHeight || Number(img.getAttribute("height"));
+    if (width && height) sizes.set(img.dataset.image, {width, height});
+  }
+  return sizes;
+}
+
+function restoreRenderedPreview(anchor, sizes) {
+  const right = $("right"), paper = $("paper");
+  const index = anchor ? blockAtLine(anchor.line) : -1;
+  const el = paper.querySelector('.blk[data-i="' + index + '"]');
+  const restore = () => {
+    if (el && restorePreviewAnchor === restore) {
+      right.scrollTop += el.getBoundingClientRect().top - right.getBoundingClientRect().top
+        - anchor.offset * (previewZoom / 100);
+    }
+  };
+  restorePreviewAnchor = restore;
+  const pending = [];
+  for (const img of paper.querySelectorAll("img[data-image]")) {
+    if (img.complete) continue;
+    const size = sizes.get(img.dataset.image);
+    if (size) {
+      img.width = size.width;
+      img.height = size.height;
+      img.style.height = "auto";
+    }
+    pending.push(new Promise(resolve => {
+      const settled = () => {
+        img.removeEventListener("load", settled);
+        img.removeEventListener("error", settled);
+        if (size) {
+          img.removeAttribute("width");
+          img.removeAttribute("height");
+          img.style.removeProperty("height");
+        }
+        restore();
+        scheduleNumber();
+        resolve();
+      };
+      img.addEventListener("load", settled);
+      img.addEventListener("error", settled);
+    }));
+  }
+  restore();
+  if (document.fonts) pending.push(document.fonts.ready.then(() => { restore(); scheduleNumber(); }));
+  Promise.all(pending).then(() => {
+    if (restorePreviewAnchor === restore) {
+      restore();
+      releasePreviewAnchor();
+    }
+  });
+}
 function doRender() {
-  const right = $("right"), keep = right.scrollTop;
+  const anchor = capturePreviewAnchor(), sizes = imageSizes($("paper"));
   const text = cm.getValue();
   let r;
   try {
@@ -899,17 +973,17 @@ function doRender() {
   catch (e) { setStatus("Preview error: " + e.message, "err"); return; }
   const b = $("btnRender"); b.classList.remove("stale"); b.textContent = "Render";
   blocks = r.blocks;
+  previewLines = blocks.map(block => cm.getLineHandle(block.from));
   $("paper").innerHTML = r.html;
   $("paper").classList.toggle("hide-deletions", reviewActive && !$("reviewShowDeleted").checked);
-  right.scrollTop = keep;
   const sel = $("outline"), prev = sel.value;
   sel.innerHTML = "<option value=\"\">Sections…</option>" + r.outline.map(o => "<option value=\"" + o.line + "\">" + escHtml(o.label) + "</option>").join("");
   const body = cm.getValue().replace(/\\begin\{thebibliography\}[\s\S]*/, "").replace(/%.*$/gm, "").replace(/\\(begin|end|label|ref|eqref|cite|includegraphics)(\[[^\]]*\])?\{[^}]*\}/g, " ").replace(/\$[^$]*\$/g, " x ").replace(/\\[a-zA-Z]+/g, " ");
   $("count").textContent = (body.match(/[A-Za-z0-9][A-Za-z0-9'’.-]*/g) || []).length + " words";
   activeIdx = -1; markActive(false);
   if (reviewActive) markReviewSelection();
+  restoreRenderedPreview(anchor, sizes);
   numberLines();
-  $("paper").querySelectorAll("img").forEach(im => { if (!im.complete) im.addEventListener("load", scheduleNumber, {once: true}); });
 }
 /* ---------- continuous line numbers (like the lineno package) ---------- */
 let lineNums = true, dblSpace = true, numTimer = null;
@@ -949,6 +1023,7 @@ const zoomLevels = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
 let previewZoom = 100;
 function setPreviewZoom(level, pointer) {
   if (!zoomLevels.includes(level) || level === previewZoom) return;
+  releasePreviewAnchor();
   const right = $("right"), paper = $("paper");
   const pane = right.getBoundingClientRect(), before = paper.getBoundingClientRect();
   const x = pointer?.clientX ?? (pane.left + right.clientWidth / 2);
@@ -1010,6 +1085,7 @@ function markActive(scroll) {
   if (!el) return;
   el.classList.add("active");
   if (scroll && follow) {
+    releasePreviewAnchor();
     const right = $("right"), r = el.getBoundingClientRect(), R = right.getBoundingClientRect();
     if (r.top < R.top + 40 || r.bottom > R.bottom - 40) right.scrollTop += r.top - R.top - R.height * 0.3;
   }
@@ -1049,6 +1125,9 @@ async function poll() {
   } catch (e) {}
 }
 window.addEventListener("DOMContentLoaded", () => {
+  $("right").addEventListener("wheel", releasePreviewAnchor, {passive: true});
+  $("right").addEventListener("keydown", releasePreviewAnchor);
+  document.addEventListener("pointerdown", releasePreviewAnchor, true);
   initPreviewZoom();
   cm = CodeMirror.fromTextArea($("src"), {mode: "stex", lineNumbers: true, lineWrapping: true, indentUnit: 2, tabSize: 2,
     extraKeys: {"Cmd-S": () => save(false), "Ctrl-S": () => save(false), "Cmd-Enter": refreshPreview, "Ctrl-Enter": refreshPreview}});
@@ -1068,6 +1147,7 @@ window.addEventListener("DOMContentLoaded", () => {
   });
   $("outline").addEventListener("change", e => {
     if (e.target.value === "") return;
+    releasePreviewAnchor();
     const line = +e.target.value; cm.focus(); cm.setCursor({line, ch: 0});
     cm.scrollTo(null, cm.charCoords({line, ch: 0}, "local").top - 20);
     const el = document.querySelector("#paper .blk[data-from=\"" + line + "\"]");
