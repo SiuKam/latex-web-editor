@@ -76,6 +76,7 @@ body{background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"Helvetic
 #paper .joined-display .eq{padding-top:0}
 #paper .eq .m{flex:1;text-align:center} #paper .eq .n{flex:none;padding-left:12px}
 #paper figure{margin:1.2em 0;text-align:center} #paper figure img{max-width:100%}
+#paper .figure-placeholder{display:inline-block;padding:.4em;border:1px dashed var(--line);overflow-wrap:anywhere}
 #paper figcaption,#paper .tcap{font-size:.8333em;line-height:1.2;margin:.5em 0;text-align:center}
 #paper .tbl{margin:1.2em 0;overflow-x:auto}
 #paper table{border-collapse:collapse;margin:0 auto;font-size:.8333em;line-height:1.35}
@@ -353,11 +354,6 @@ function parse(text) {
   flush();
   return blocks;
 }
-let previewImageVersion = Date.now();
-function refreshPreview() {
-  previewImageVersion++;
-  doRender();
-}
 function render(text, reviewForBlock) {
   const blocks = parse(text);
   const ctx = {labels: {}, bib: {}};
@@ -444,10 +440,10 @@ function render(text, reviewForBlock) {
         const imgs = [...body.matchAll(/\\includegraphics(?:\[([^\]]*)\])?\{([^}]*)\}/g)].map(([, opts, file]) => {
           const [, path, query = "", fragment = ""] = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(file);
           const image = /\.[^./]+$/.test(path) ? path : path + ".png";
-          const src = image + query + (query ? "&" : "?") + "v=" + previewImageVersion + fragment;
+          const src = image + query + fragment;
           const w = /width\s*=\s*([\d.]*)\s*\\(?:line|text|column)width/.exec(opts || "");
           const size = w ? ' style="max-width:' + Math.min(100, (parseFloat(w[1]) || 1) * 100) + '%"' : "";
-          return '<img data-image="' + escHtml(file) + '" src="' + escHtml(src) + '" alt=""' + size + '>';
+          return '<img data-image="' + escHtml(file) + '" data-src="' + escHtml(src) + '" alt=""' + size + '>';
         }).join("");
         inner = "<figure>" + imgs + "<figcaption><b>Fig. " + b.num + ".</b> " + inline(cap, ctx) + "</figcaption></figure>";
       } else if (base === "table") {
@@ -916,6 +912,49 @@ function imageSizes(paper) {
   return sizes;
 }
 
+async function imageVersions(images) {
+  const query = new URLSearchParams();
+  const paths = new Set();
+  for (const img of images) {
+    const url = URL.parse(img.dataset.src, location.href);
+    if (url && url.origin === location.origin) paths.add(url.pathname);
+  }
+  if (!paths.size) return new Map();
+  for (const path of paths) query.append("path", path);
+  try {
+    const response = await fetch("/api/image-meta?" + query);
+    if (response.ok) return new Map(Object.entries(await response.json()));
+  } catch {
+    // The unversioned image endpoint also works if metadata is unavailable.
+  }
+  return new Map();
+}
+
+async function loadPreviewImage(img, versions) {
+  const url = URL.parse(img.dataset.src, location.href);
+  const metadata = await versions;
+  const version = url && url.origin === location.origin ? metadata.get(url.pathname) : undefined;
+  if (version) url.searchParams.set("v", version);
+  for (let attempt = 0; attempt < 3 && img.isConnected; attempt++) {
+    if (attempt && url && /^https?:$/.test(url.protocol)) url.searchParams.set("retry", Date.now() + "-" + attempt);
+    const loaded = await new Promise(resolve => {
+      img.onload = () => resolve(true);
+      img.onerror = () => resolve(false);
+      img.src = url ? url.href : img.dataset.src;
+    });
+    img.onload = img.onerror = null;
+    if (loaded || !img.isConnected) return;
+    if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+  }
+  if (img.isConnected) {
+    const placeholder = document.createElement("span");
+    placeholder.className = "figure-placeholder";
+    placeholder.textContent = "Image unavailable · " + img.dataset.image;
+    placeholder.title = version === null ? "Preview image not found" : "Image failed to load after two retries";
+    img.replaceWith(placeholder);
+  }
+}
+
 function restoreRenderedPreview(anchor, sizes) {
   const right = $("right"), paper = $("paper");
   const index = anchor ? blockAtLine(anchor.line) : -1;
@@ -928,29 +967,23 @@ function restoreRenderedPreview(anchor, sizes) {
   };
   restorePreviewAnchor = restore;
   const pending = [];
-  for (const img of paper.querySelectorAll("img[data-image]")) {
-    if (img.complete) continue;
+  const images = Array.from(paper.querySelectorAll("img[data-src]"));
+  const versions = images.length && imageVersions(images);
+  for (const img of images) {
     const size = sizes.get(img.dataset.image);
     if (size) {
       img.width = size.width;
       img.height = size.height;
       img.style.height = "auto";
     }
-    pending.push(new Promise(resolve => {
-      const settled = () => {
-        img.removeEventListener("load", settled);
-        img.removeEventListener("error", settled);
-        if (size) {
-          img.removeAttribute("width");
-          img.removeAttribute("height");
-          img.style.removeProperty("height");
-        }
-        restore();
-        scheduleNumber();
-        resolve();
-      };
-      img.addEventListener("load", settled);
-      img.addEventListener("error", settled);
+    pending.push(loadPreviewImage(img, versions).then(() => {
+      if (size) {
+        img.removeAttribute("width");
+        img.removeAttribute("height");
+        img.style.removeProperty("height");
+      }
+      restore();
+      scheduleNumber();
     }));
   }
   restore();
@@ -1130,7 +1163,7 @@ window.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("pointerdown", releasePreviewAnchor, true);
   initPreviewZoom();
   cm = CodeMirror.fromTextArea($("src"), {mode: "stex", lineNumbers: true, lineWrapping: true, indentUnit: 2, tabSize: 2,
-    extraKeys: {"Cmd-S": () => save(false), "Ctrl-S": () => save(false), "Cmd-Enter": refreshPreview, "Ctrl-Enter": refreshPreview}});
+    extraKeys: {"Cmd-S": () => save(false), "Ctrl-S": () => save(false), "Cmd-Enter": doRender, "Ctrl-Enter": doRender}});
   cm.on("change", () => {
     if (cm.getValue() !== savedText) setStatus("Modified…", "dirty");
     if (loading) return;
@@ -1155,7 +1188,7 @@ window.addEventListener("DOMContentLoaded", () => {
     e.target.value = "";
   });
   $("btnSave").onclick = () => save(false);
-  $("btnRender").onclick = refreshPreview;
+  $("btnRender").onclick = doRender;
   $("btnReview").onclick = toggleReview;
   $("reviewPrev").onclick = () => navigateReview(-1);
   $("reviewNext").onclick = () => navigateReview(1);

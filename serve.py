@@ -24,6 +24,7 @@ from hashlib import sha256
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
+from urllib.parse import parse_qs, urlsplit
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -70,6 +71,13 @@ def kept_changes(digest):
 NO_BASELINE = "no review baseline (start serve.py with --baseline FILE)"
 
 
+IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".bmp", ".ico"}
+
+
+def image_version(info):
+    return f"{info.st_mtime_ns:x}-{info.st_size:x}"
+
+
 class H(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         # Static files (figures etc.) are served from the folder of the .tex file.
@@ -84,11 +92,47 @@ class H(SimpleHTTPRequestHandler):
         self.wfile.write(data)
 
     def end_headers(self):
-        self.send_header("Cache-Control", "no-store")
+        cache = "private, max-age=31536000, immutable" if getattr(self, "immutable_image", False) else "no-store"
+        self.send_header("Cache-Control", cache)
+        self.immutable_image = False
         super().end_headers()
 
+    def image_path(self, path):
+        candidate = Path(self.translate_path(path)).resolve()
+        if candidate.suffix.lower() in IMAGE_TYPES and candidate.is_relative_to(ROOT) and candidate.is_file():
+            return candidate
+        return None
+
     def do_GET(self):
-        path = self.path.split("?")[0]
+        route = urlsplit(self.path)
+        path = route.path
+        if path == "/api/image-meta":
+            versions = {}
+            for name in dict.fromkeys(parse_qs(route.query).get("path", [])):
+                try:
+                    image = self.image_path(name)
+                    versions[name] = image_version(image.stat()) if image else None
+                except (OSError, ValueError):
+                    versions[name] = None
+            return self._json(200, versions)
+        requested_version = parse_qs(route.query).get("v", [None])[0]
+        if requested_version and Path(path).suffix.lower() in IMAGE_TYPES:
+            image = self.image_path(path)
+            if image:
+                try:
+                    stream = image.open("rb")
+                except FileNotFoundError:
+                    return self.send_error(404)
+                with stream:
+                    info = os.fstat(stream.fileno())
+                    self.immutable_image = requested_version == image_version(info)
+                    self.send_response(200)
+                    self.send_header("Content-Type", self.guess_type(str(image)))
+                    self.send_header("Content-Length", str(info.st_size))
+                    self.send_header("Last-Modified", self.date_time_string(info.st_mtime))
+                    self.end_headers()
+                    self.copyfile(stream, self.wfile)
+                return
         if path in ("/", "/editor.html"):
             data = EDITOR.read_bytes()
             self.send_response(200)
