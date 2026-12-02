@@ -18,6 +18,8 @@ body{background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"Helvetic
 #bar button{cursor:pointer}
 #bar button:hover{border-color:var(--accent)}
 #bar button:disabled{opacity:.5;cursor:default}
+#zoomControls{display:inline-flex;gap:3px}
+#zoomReset{min-width:5em;font-variant-numeric:tabular-nums}
 #btnReview[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
 #reviewBar:not([hidden]){display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #reviewCount{min-width:7em;font-variant-numeric:tabular-nums}
@@ -51,7 +53,8 @@ body{background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"Helvetic
 .cm-atom,.cm-number,.cm-variable-2{color:#a05a00!important}
 @media (prefers-color-scheme: dark){.cm-atom,.cm-number,.cm-variable-2{color:#e0b060!important}}
 .cm-activeblock{background:var(--hl)}
-#paper{max-width:820px;margin:0 auto;background:var(--paper);border:1px solid var(--line);border-radius:4px;padding:44px 56px;font:16px/1.35 "Times New Roman",Times,"Songti SC",serif;color:var(--ink)}
+#paperFrame{width:calc(min(100%, 820px) * var(--preview-scale, 1));margin:0 auto}
+#paper{zoom:var(--preview-scale,1);background:var(--paper);border:1px solid var(--line);border-radius:4px;padding:44px 56px;font:16px/1.35 "Times New Roman",Times,"Songti SC",serif;color:var(--ink)}
 #paper{position:relative}
 #paper .katex{font-size:1em}
 #paper.dbl .main-text{line-height:1.725}
@@ -97,6 +100,11 @@ body{background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"Helvetic
   <button id="btnWrap">Wrap: on</button>
   <button id="btnSave" title="⌘S / Ctrl+S">Save</button>
   <button id="btnRender" title="⌘Enter / Ctrl+Enter">Render</button>
+  <div id="zoomControls" role="group" aria-label="Preview zoom">
+    <button id="zoomOut" title="Zoom preview out" aria-label="Zoom preview out">−</button>
+    <button id="zoomReset" title="Reset preview zoom to 100%">100%</button>
+    <button id="zoomIn" title="Zoom preview in" aria-label="Zoom preview in">+</button>
+  </div>
   <button id="btnLn" title="Continuous line numbers in the preview">Line numbers: on</button>
   <button id="btnDbl" title="Wider line spacing for abstract, keywords and body text">Wide spacing: on</button>
   <button id="btnReview" aria-pressed="false">Review changes</button>
@@ -117,7 +125,7 @@ body{background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"Helvetic
 <div id="main">
   <div id="left"><textarea id="src"></textarea></div>
   <div id="split"></div>
-  <div id="right"><div id="paper"></div></div>
+  <div id="right" tabindex="0" role="region" aria-label="Preview"><div id="paperFrame"><div id="paper"></div></div></div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/stex/stex.min.js"></script>
@@ -912,10 +920,11 @@ function numberLines() {
   paper.querySelectorAll(".ln").forEach(e => e.remove());
   paper.classList.toggle("lnon", lineNums);
   if (!lineNums) return;
-  const P = paper.getBoundingClientRect(), y0 = P.top + paper.clientTop;
+  const scale = previewZoom / 100;
+  const originY = paper.getBoundingClientRect().top + paper.clientTop * scale;
   const frag = document.createDocumentFragment(), range = document.createRange();
   let n = 0;
-  const put = mid => { const s = document.createElement("span"); s.className = "ln"; s.textContent = ++n; s.style.top = (mid - y0 - 6) + "px"; frag.appendChild(s); };
+  const put = mid => { const s = document.createElement("span"); s.className = "ln"; s.textContent = ++n; s.style.top = (mid - 6) + "px"; frag.appendChild(s); };
   for (const el of paper.querySelectorAll(LN_SEL)) {
     if (el.parentElement && el.parentElement.closest(LN_SEL)) continue;  // counted with its container
     if (el.offsetParent === null) continue;
@@ -926,7 +935,7 @@ function numberLines() {
       if (!t.nodeValue.trim()) continue;
       const math = !!t.parentElement.closest(".katex");
       range.selectNodeContents(t);
-      for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0) items.push({m: (r.top + r.bottom) / 2, math});
+      for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0) items.push({m: ((r.top + r.bottom) / 2 - originY) / scale, math});
     }
     items.sort((a, b) => a.m - b.m);
     let g = -1e9, grp = [];
@@ -935,6 +944,50 @@ function numberLines() {
     flush();
   }
   paper.appendChild(frag);
+}
+const zoomLevels = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
+let previewZoom = 100;
+function setPreviewZoom(level, pointer) {
+  if (!zoomLevels.includes(level) || level === previewZoom) return;
+  const right = $("right"), paper = $("paper");
+  const pane = right.getBoundingClientRect(), before = paper.getBoundingClientRect();
+  const x = pointer?.clientX ?? (pane.left + right.clientWidth / 2);
+  const y = pointer?.clientY ?? pane.top;
+  // A block anchor also accounts for fractional font rounding in long documents.
+  const hit = document.elementFromPoint(x, y + (pointer ? 0 : 1));
+  const anchor = hit?.closest("#paper .blk") || paper;
+  const block = anchor.getBoundingClientRect();
+  const fractionY = (y - block.top) / (block.height || 1);
+  const fractionX = (x - before.left) / (before.width || 1);
+  previewZoom = level;
+  $("paperFrame").style.setProperty("--preview-scale", level / 100);
+  $("zoomReset").textContent = level + "%";
+  $("zoomOut").disabled = level === zoomLevels[0];
+  $("zoomIn").disabled = level === zoomLevels[zoomLevels.length - 1];
+  const after = anchor.getBoundingClientRect(), page = paper.getBoundingClientRect();
+  right.scrollTop += after.top + fractionY * after.height - y;
+  right.scrollLeft += page.left + fractionX * page.width - x;
+  scheduleNumber();
+  try { localStorage.setItem("latexEditor.zoom", String(level)); } catch (e) {}
+}
+function initPreviewZoom() {
+  const right = $("right");
+  const step = (direction, pointer) => setPreviewZoom(zoomLevels[zoomLevels.indexOf(previewZoom) + direction], pointer);
+  $("zoomOut").onclick = () => step(-1);
+  $("zoomIn").onclick = () => step(1);
+  $("zoomReset").onclick = () => setPreviewZoom(100);
+  right.addEventListener("wheel", e => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    if (e.deltaY) step(-Math.sign(e.deltaY), e);
+  }, {passive: false});
+  right.addEventListener("keydown", e => {
+    if (!(e.ctrlKey || e.metaKey) || !["=", "+", "-", "0"].includes(e.key)) return;
+    e.preventDefault();
+    if (e.key === "0") setPreviewZoom(100);
+    else step(e.key === "-" ? -1 : 1);
+  });
+  try { setPreviewZoom(Number(localStorage.getItem("latexEditor.zoom"))); } catch (e) {}
 }
 function applyView() {
   $("paper").classList.toggle("dbl", dblSpace);
@@ -996,6 +1049,7 @@ async function poll() {
   } catch (e) {}
 }
 window.addEventListener("DOMContentLoaded", () => {
+  initPreviewZoom();
   cm = CodeMirror.fromTextArea($("src"), {mode: "stex", lineNumbers: true, lineWrapping: true, indentUnit: 2, tabSize: 2,
     extraKeys: {"Cmd-S": () => save(false), "Ctrl-S": () => save(false), "Cmd-Enter": refreshPreview, "Ctrl-Enter": refreshPreview}});
   cm.on("change", () => {
@@ -1016,7 +1070,8 @@ window.addEventListener("DOMContentLoaded", () => {
     if (e.target.value === "") return;
     const line = +e.target.value; cm.focus(); cm.setCursor({line, ch: 0});
     cm.scrollTo(null, cm.charCoords({line, ch: 0}, "local").top - 20);
-    const el = document.querySelector("#paper .blk[data-from=\"" + line + "\"]"); if (el) $("right").scrollTop = el.offsetTop - 20;
+    const el = document.querySelector("#paper .blk[data-from=\"" + line + "\"]");
+    if (el) $("right").scrollTop += el.getBoundingClientRect().top - $("right").getBoundingClientRect().top - 20;
     e.target.value = "";
   });
   $("btnSave").onclick = () => save(false);

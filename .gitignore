@@ -6,3 +6,4 @@ __pycache__/
 *review_state*.json
 *.tex.tmp
 *.json.tmp
+.codex_runs/

@@ -15,6 +15,7 @@ LaTeX well enough to read a paper while editing it. Use `pdflatex` (see
 - Split view with a draggable divider; click a preview block to jump to its source,
   and the preview follows the cursor (toggle **Follow**).
 - Section outline drop-down for quick navigation.
+- Zoom the preview from 50% to 200% with **− / +** or Ctrl/⌘ + mouse wheel. With the preview focused, use Ctrl/⌘ + **=**, **−**, or **0**. Click the percentage to reset to 100%. The browser remembers your zoom level.
 - Auto-save 1.5 s after typing stops (or ⌘S / Ctrl+S). Saves are atomic.
 - Conflict detection: if the file changes on disk while you have unsaved edits,
   you choose between the disk version and yours. If you have no unsaved edits,
