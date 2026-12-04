@@ -48,6 +48,10 @@ To edit your own file:
 python3 serve.py path/to/paper.tex
 ```
 
+For a Simplified Chinese interface, run `python3 serve.py path/to/paper.tex --lang zh`
+or set `LANG_UI=zh`. The default is English (`en`). The language setting affects
+editor controls and messages. Manuscript rendering and English word counting stay the same.
+
 Figures referenced with `\includegraphics{figs/plot}` are loaded relative to
 the `.tex` file's folder. Because browsers cannot show PDF figures inline, the
 preview looks for a file with the same name and a `.png` extension when no
@@ -63,7 +67,7 @@ These examples use PowerShell and accept paths relative to the current directory
 
 ```powershell
 python hub.py add tcc ./TCC/main.tex --title 'TCC manuscript' --extra-css '#paper.dbl .main-text{line-height:2}'
-python hub.py add split ./SplitPaper/manuscript.tex --title 'SplitPaper manuscript (CBM)' --image-dir ./SplitPaper/figures --body-marker '\bodyspacing'
+python hub.py add split ./SplitPaper/manuscript.tex --lang zh --title 'SplitPaper manuscript (CBM)' --image-dir ./SplitPaper/figures --body-marker '\bodyspacing'
 python hub.py list
 python hub.py start
 python hub.py status
@@ -73,7 +77,9 @@ Open <http://127.0.0.1:8790/latexeditor/> for the index or use
 `/latexeditor/tcc/` and `/latexeditor/split/` directly. Use
 `python hub.py stop` to stop the background server. For a foreground session,
 run `python hub.py serve`. Both launch commands accept `--port`, `--host`
-and `--prefix`. To mount the hub on Tailscale Serve, run
+and `--prefix`. Use `hub.py serve --lang zh` or `hub.py start --lang zh` for a Chinese
+index. Each project uses the language supplied to `hub.py add`. Both default to English.
+To mount the hub on Tailscale Serve, run
 
 ```sh
 tailscale serve --https=443 --set-path /latexeditor http://127.0.0.1:8790
@@ -96,6 +102,7 @@ with the following fields. File and directory paths in JSON are absolute.
 |---|---|
 | `tex` | Required manuscript file. Each project has its own save target. |
 | `title` | Browser tab, toolbar and index label. The editor otherwise displays the filename. |
+| `lang` | Project editor language (`en` or `zh`, default `en`). |
 | `image_dir` | Additional static file directory searched after the manuscript folder. |
 | `backup_dir` | Hub backups default to `<tex folder>/.work/backups`. |
 | `review_baseline`, `review_state` | Baseline TeX and kept-change JSON. State defaults to `<baseline stem>.review_state.json` beside the baseline. |
@@ -110,6 +117,7 @@ Command-line options override environment variables.
 | Option | Environment variable | Default | Meaning |
 |---|---|---|---|
 | `TEX` (positional) | `TEX_FILE` | `example/manuscript.tex` | The file to edit. |
+| `--lang` | `LANG_UI` | `en` | Editor language, English (`en`) or Simplified Chinese (`zh`). |
 | `--port` | `PORT` | `8765` | Port. The server always listens on `127.0.0.1` only. |
 | `--backups` | `BACKUP_DIR` | `<tex folder>/backups` | Where backups go. |
 | `--baseline` | `REVIEW_BASELINE` | none | Baseline file for review mode. |
@@ -189,6 +197,7 @@ It needs a TeX distribution with `pdflatex` on `PATH`.
 
 ```
 editor.html            the editor page (HTML + CSS + JavaScript, one file)
+ui_strings.json        English and Simplified Chinese interface strings
 serve.py               local server (Python 3 standard library)
 hub.py                 multi-project registry and server controls
 build_pdf.sh           optional pdflatex helper

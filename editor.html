@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LaTeX web editor</title>
+<title>{{pageTitle}}</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
 <style>
@@ -96,37 +96,37 @@ body{background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"Helvetic
 <body>
 <div id="bar">
   <b id="docName">LaTeX</b>
-  <select id="outline" title="Jump to section"></select>
-  <button id="btnSync" title="Scroll the preview to follow the cursor">Follow: on</button>
-  <button id="btnWrap">Wrap: on</button>
-  <button id="btnSave" title="⌘S / Ctrl+S">Save</button>
-  <button id="btnRender" title="⌘Enter / Ctrl+Enter">Render</button>
-  <div id="zoomControls" role="group" aria-label="Preview zoom">
-    <button id="zoomOut" title="Zoom preview out" aria-label="Zoom preview out">−</button>
-    <button id="zoomReset" title="Reset preview zoom to 100%">100%</button>
-    <button id="zoomIn" title="Zoom preview in" aria-label="Zoom preview in">+</button>
+  <select id="outline" title="{{jump}}"></select>
+  <button id="btnSync" title="{{followTip}}">{{followOn}}</button>
+  <button id="btnWrap">{{wrapOn}}</button>
+  <button id="btnSave" title="⌘S / Ctrl+S">{{save}}</button>
+  <button id="btnRender" title="⌘Enter / Ctrl+Enter">{{render}}</button>
+  <div id="zoomControls" role="group" aria-label="{{zoom}}">
+    <button id="zoomOut" title="{{zoomOut}}" aria-label="{{zoomOut}}">−</button>
+    <button id="zoomReset" title="{{zoomReset}}">100%</button>
+    <button id="zoomIn" title="{{zoomIn}}" aria-label="{{zoomIn}}">+</button>
   </div>
-  <button id="btnLn" title="Continuous line numbers in the preview">Line numbers: on</button>
-  <button id="btnDbl" title="Wider line spacing for abstract, keywords and body text">Wide spacing: on</button>
-  <button id="btnReview" aria-pressed="false">Review changes</button>
+  <button id="btnLn" title="{{linesTip}}">{{linesOn}}</button>
+  <button id="btnDbl" title="{{spacingTip}}">{{spacingOn}}</button>
+  <button id="btnReview" aria-pressed="false">{{review}}</button>
   <div id="reviewBar" hidden>
-    <button id="reviewPrev" title="Alt+Shift+↑" aria-label="Previous change">Prev</button>
+    <button id="reviewPrev" title="Alt+Shift+↑" aria-label="{{previousChange}}">{{prev}}</button>
     <span id="reviewCount" aria-live="polite"></span>
-    <button id="reviewNext" title="Alt+Shift+↓" aria-label="Next change">Next</button>
-    <button id="reviewKeep">Keep</button>
-    <button id="reviewRestore">Restore original</button>
-    <label><input type="checkbox" id="reviewShowDeleted" checked>Show deletions in preview</label>
+    <button id="reviewNext" title="Alt+Shift+↓" aria-label="{{nextChange}}">{{next}}</button>
+    <button id="reviewKeep">{{keep}}</button>
+    <button id="reviewRestore">{{restore}}</button>
+    <label><input type="checkbox" id="reviewShowDeleted" checked>{{showDeleted}}</label>
     <span id="reviewProgress" aria-live="polite"></span>
   </div>
   <span id="reviewStatus" role="status"></span>
   <span id="count"></span>
-  <span id="status">Loading…</span>
+  <span id="status">{{loading}}</span>
 </div>
-<div id="conflict">The file was changed on disk by another program.<button id="btnReload">Load the version on disk</button><button id="btnForce">Overwrite with mine</button></div>
+<div id="conflict">{{conflict}}<button id="btnReload">{{reload}}</button><button id="btnForce">{{overwrite}}</button></div>
 <div id="main">
   <div id="left"><textarea id="src"></textarea></div>
   <div id="split"></div>
-  <div id="right" tabindex="0" role="region" aria-label="Preview"><div id="paperFrame"><div id="paper"></div></div></div>
+  <div id="right" tabindex="0" role="region" aria-label="{{preview}}"><div id="paperFrame"><div id="paper"></div></div></div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/stex/stex.min.js"></script>
@@ -138,6 +138,12 @@ body{background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"Helvetic
 <script>
 "use strict";
 const projectSettings = /* project settings */ {};
+const ui = projectSettings.strings;
+const format = (template, ...values) => template.replace(/\{(\d+)\}/g, (_, i) => values[i]);
+function errorDetail(detail) {
+  if (projectSettings.lang === "en" || /^\d+$/.test(detail) || detail === ui.baselineRetry) return detail;
+  return ui.errors[detail] ?? ui.unknownError;
+}
 const storageKey = projectSettings.project ? "latexEditor/" + projectSettings.project : "latexEditor";
 const bodyMarkers = new Set(projectSettings.markers || []);
 if (projectSettings.css) {
@@ -733,12 +739,12 @@ function setReviewStatus(message) { $("reviewStatus").textContent = message; }
 function markReviewSelection(scroll = false) {
   const list = reviewModel?.changes ?? [], change = list[reviewIndex];
   const done = list.filter(c => reviewKept.has(c.id)).length;
-  $("reviewCount").textContent = "Change " + (change ? reviewIndex + 1 : 0) + " / " + list.length;
-  $("reviewProgress").textContent = "Reviewed " + done + " · Left " + (list.length - done);
+  $("reviewCount").textContent = format(ui.change, change ? reviewIndex + 1 : 0, list.length);
+  $("reviewProgress").textContent = format(ui.progress, done, list.length - done);
   $("reviewPrev").disabled = reviewIndex <= 0;
   $("reviewNext").disabled = reviewIndex >= list.length - 1;
   $("reviewKeep").disabled = !change || keeping || reviewKept.has(change.id);
-  $("reviewKeep").textContent = change && reviewKept.has(change.id) ? "Kept" : "Keep";
+  $("reviewKeep").textContent = change && reviewKept.has(change.id) ? ui.kept : ui.keep;
   $("reviewRestore").disabled = !change;
   $("paper").querySelector(".review-selected")?.classList.remove("review-selected");
   $("paper").querySelectorAll(".review-selection").forEach(mark => mark.classList.remove("review-selection"));
@@ -779,7 +785,7 @@ function getReviewModel(text) {
           widget.className = "review-deleted";
           widget.textContent = run.deleted.trim();
           widget.setAttribute("contenteditable", "false");
-          widget.title = "Baseline text";
+          widget.title = ui.baselineText;
           reviewMarks.push(cm.setBookmark(at, {widget, insertLeft: true}));
         }
       }
@@ -802,13 +808,13 @@ async function toggleReview() {
       ]);
       const base = await baseResponse.json(), state = await stateResponse.json();
       if (!baseResponse.ok || !stateResponse.ok || base.sha256 !== state.baseline) {
-        throw new Error(base.error || state.error || "The review baseline changed, please retry");
+        throw new Error(base.error || state.error || ui.baselineRetry);
       }
       reviewBase = {...base, ctx: render(base.text).ctx};
       reviewKept = new Set(state.kept);
       reviewActive = true;
     } catch (error) {
-      setReviewStatus("Cannot start review: " + error.message);
+      setReviewStatus(format(ui.reviewFailed, errorDetail(error.message)));
       return;
     } finally {
       button.disabled = false;
@@ -849,7 +855,7 @@ function selectedReviewChange() {
   doReviewRenderIfNeeded();
   const change = reviewModel?.changes[reviewIndex];
   if (change?.id !== visible?.id) {
-    setReviewStatus("The change list was updated; check the current change and try again");
+    setReviewStatus(ui.listUpdated);
     return null;
   }
   return change;
@@ -869,7 +875,7 @@ async function keepReviewChange() {
     if (reviewBase.sha256 === digest) reviewKept = new Set(result.kept);
     if (reviewActive) setReviewStatus("");
   } catch (error) {
-    if (reviewActive) setReviewStatus("Keep failed: " + error.message);
+    if (reviewActive) setReviewStatus(format(ui.keepFailed, errorDetail(error.message)));
   } finally {
     keeping = false;
     if (reviewActive) markReviewSelection();
@@ -879,10 +885,10 @@ async function keepReviewChange() {
 function restoreReviewChange() {
   const change = selectedReviewChange();
   if (!change) return;
-  if (conflict) { setReviewStatus("Resolve the save conflict first"); return; }
+  if (conflict) { setReviewStatus(ui.resolveConflict); return; }
   const text = cm.getValue();
   if (text.slice(change.from, change.to) !== change.after) {
-    setReviewStatus("The change moved; please retry");
+    setReviewStatus(ui.changeMoved);
     return;
   }
   cm.replaceRange(change.before, cm.posFromIndex(change.from), cm.posFromIndex(change.to), "+reviewRestore");
@@ -896,7 +902,7 @@ function restoreReviewChange() {
 let cm, version = null, savedText = "", blocks = [], saveTimer = null, loading = false, follow = true, saving = false, conflict = false, activeIdx = -1;
 const setStatus = (t, cls) => { const s = $("status"); s.textContent = t; s.className = cls || ""; };
 // The preview is rebuilt only on request (button or Ctrl/Cmd+Enter) and after loading from disk.
-function markStale() { const b = $("btnRender"); b.classList.add("stale"); b.textContent = "Render ●"; }
+function markStale() { const b = $("btnRender"); b.classList.add("stale"); b.textContent = ui.render + " ●"; }
 // Keep source-line identity across edits made since the preceding render.
 let previewLines = [], restorePreviewAnchor = null;
 function releasePreviewAnchor() { restorePreviewAnchor = null; }
@@ -975,8 +981,8 @@ async function loadPreviewImage(img, versions) {
   if (img.isConnected) {
     const placeholder = document.createElement("span");
     placeholder.className = "figure-placeholder";
-    placeholder.textContent = "Image unavailable · " + img.dataset.image;
-    placeholder.title = version === null ? "Preview image not found" : "Image failed to load after two retries";
+    placeholder.textContent = format(ui.imageUnavailable, img.dataset.image);
+    placeholder.title = version === null ? ui.imageMissing : ui.imageFailed;
     img.replaceWith(placeholder);
   }
 }
@@ -1029,16 +1035,16 @@ function doRender() {
     if (reviewActive) getReviewModel(text);
     r = render(text, reviewActive ? reviewPreview(reviewModel, reviewBase.ctx) : null);
   }
-  catch (e) { setStatus("Preview error: " + e.message, "err"); return; }
-  const b = $("btnRender"); b.classList.remove("stale"); b.textContent = "Render";
+  catch (e) { setStatus(format(ui.previewError, errorDetail(e.message)), "err"); return; }
+  const b = $("btnRender"); b.classList.remove("stale"); b.textContent = ui.render;
   blocks = r.blocks;
   previewLines = blocks.map(block => cm.getLineHandle(block.from));
   $("paper").innerHTML = r.html;
   $("paper").classList.toggle("hide-deletions", reviewActive && !$("reviewShowDeleted").checked);
   const sel = $("outline"), prev = sel.value;
-  sel.innerHTML = "<option value=\"\">Sections…</option>" + r.outline.map(o => "<option value=\"" + o.line + "\">" + escHtml(o.label) + "</option>").join("");
+  sel.innerHTML = "<option value=\"\">" + ui.sections + "</option>" + r.outline.map(o => "<option value=\"" + o.line + "\">" + escHtml(o.label) + "</option>").join("");
   const body = cm.getValue().replace(/\\begin\{thebibliography\}[\s\S]*/, "").replace(/%.*$/gm, "").replace(/\\(begin|end|label|ref|eqref|cite|includegraphics)(\[[^\]]*\])?\{[^}]*\}/g, " ").replace(/\$[^$]*\$/g, " x ").replace(/\\[a-zA-Z]+/g, " ");
-  $("count").textContent = (body.match(/[A-Za-z0-9][A-Za-z0-9'’.-]*/g) || []).length + " words";
+  $("count").textContent = format(ui.words, (body.match(/[A-Za-z0-9][A-Za-z0-9'’.-]*/g) || []).length);
   activeIdx = -1; markActive(false);
   if (reviewActive) markReviewSelection();
   restoreRenderedPreview(anchor, sizes);
@@ -1125,8 +1131,8 @@ function initPreviewZoom() {
 }
 function applyView() {
   $("paper").classList.toggle("dbl", dblSpace);
-  $("btnLn").textContent = "Line numbers: " + (lineNums ? "on" : "off");
-  $("btnDbl").textContent = "Wide spacing: " + (dblSpace ? "on" : "off");
+  $("btnLn").textContent = lineNums ? ui.linesOn : ui.linesOff;
+  $("btnDbl").textContent = dblSpace ? ui.spacingOn : ui.spacingOff;
   try { localStorage.setItem(storageKey + ".view", JSON.stringify({lineNums, dblSpace})); } catch (e) {}
   numberLines();
 }
@@ -1154,26 +1160,26 @@ async function load() {
   version = r.version; savedText = r.text;
   if (r.name && !$("docName").hasAttribute("data-project-title")) {
     $("docName").textContent = r.name;
-    document.title = r.name + " · LaTeX web editor";
+    document.title = r.name + " · " + ui.editor;
   }
   loading = true; cm.setValue(r.text); loading = false; cm.clearHistory();
   conflict = false; $("conflict").style.display = "none";
-  setStatus("Loaded");
+  setStatus(ui.loaded);
   doRender();
 }
 async function save(force) {
   if (saving) return;
   const text = cm.getValue();
-  if (text === savedText && !force) { setStatus("Saved"); return; }
+  if (text === savedText && !force) { setStatus(ui.saved); return; }
   if (conflict && !force) return;
-  saving = true; setStatus("Saving…", "dirty");
+  saving = true; setStatus(ui.saving, "dirty");
   try {
     const res = await fetch("api/save", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text, base: version, force: !!force})});
     const j = await res.json();
-    if (res.status === 409) { conflict = true; $("conflict").style.display = "block"; setStatus("Not saved: the file changed on disk", "err"); }
-    else if (!res.ok) setStatus("Save failed: " + (j.error || res.status), "err");
-    else { version = j.version; savedText = text; conflict = false; $("conflict").style.display = "none"; setStatus("Saved " + new Date().toLocaleTimeString()); }
-  } catch (e) { setStatus("Save failed: local server unreachable", "err"); }
+    if (res.status === 409) { conflict = true; $("conflict").style.display = "block"; setStatus(ui.unsaved, "err"); }
+    else if (!res.ok) setStatus(format(ui.saveFailed, errorDetail(j.error || res.status)), "err");
+    else { version = j.version; savedText = text; conflict = false; $("conflict").style.display = "none"; setStatus(format(ui.savedAt, new Date().toLocaleTimeString(projectSettings.lang === "zh" ? "zh-CN" : undefined))); }
+  } catch (e) { setStatus(ui.unreachable, "err"); }
   saving = false;
   if (cm.getValue() !== savedText && !conflict) scheduleSave();
 }
@@ -1182,8 +1188,8 @@ async function poll() {
   try {
     const j = await (await fetch("api/version")).json();
     if (j.version !== version && !saving) {
-      if (cm.getValue() === savedText) { const cur = cm.getCursor(), sc = cm.getScrollInfo(); await load(); cm.setCursor(cur); cm.scrollTo(sc.left, sc.top); setStatus("Loaded the newer version from disk"); }
-      else { conflict = true; $("conflict").style.display = "block"; setStatus("Not saved: the file changed on disk", "err"); }
+      if (cm.getValue() === savedText) { const cur = cm.getCursor(), sc = cm.getScrollInfo(); await load(); cm.setCursor(cur); cm.scrollTo(sc.left, sc.top); setStatus(ui.loadedNew); }
+      else { conflict = true; $("conflict").style.display = "block"; setStatus(ui.unsaved, "err"); }
     }
   } catch (e) {}
 }
@@ -1192,10 +1198,10 @@ window.addEventListener("DOMContentLoaded", () => {
   $("right").addEventListener("keydown", releasePreviewAnchor);
   document.addEventListener("pointerdown", releasePreviewAnchor, true);
   initPreviewZoom();
-  cm = CodeMirror.fromTextArea($("src"), {mode: "stex", lineNumbers: true, lineWrapping: true, indentUnit: 2, tabSize: 2,
+  cm = CodeMirror.fromTextArea($("src"), {mode: "stex", phrases: ui.searchPhrases, lineNumbers: true, lineWrapping: true, indentUnit: 2, tabSize: 2,
     extraKeys: {"Cmd-S": () => save(false), "Ctrl-S": () => save(false), "Cmd-Enter": doRender, "Ctrl-Enter": doRender}});
   cm.on("change", () => {
-    if (cm.getValue() !== savedText) setStatus("Modified…", "dirty");
+    if (cm.getValue() !== savedText) setStatus(ui.modified, "dirty");
     if (loading) return;
     markStale();
     if (reviewActive) queueReviewRender();
@@ -1237,13 +1243,13 @@ window.addEventListener("DOMContentLoaded", () => {
   }, true);
   try { const v = JSON.parse(localStorage.getItem(storageKey + ".view") || "{}"); if (typeof v.lineNums === "boolean") lineNums = v.lineNums; if (typeof v.dblSpace === "boolean") dblSpace = v.dblSpace; } catch (e) {}
   $("paper").classList.toggle("dbl", dblSpace);
-  $("btnLn").textContent = "Line numbers: " + (lineNums ? "on" : "off");
-  $("btnDbl").textContent = "Wide spacing: " + (dblSpace ? "on" : "off");
+  $("btnLn").textContent = lineNums ? ui.linesOn : ui.linesOff;
+  $("btnDbl").textContent = dblSpace ? ui.spacingOn : ui.spacingOff;
   $("btnLn").onclick = () => { lineNums = !lineNums; applyView(); };
   $("btnDbl").onclick = () => { dblSpace = !dblSpace; applyView(); };
   window.addEventListener("resize", scheduleNumber);
-  $("btnSync").onclick = e => { follow = !follow; e.target.textContent = "Follow: " + (follow ? "on" : "off"); };
-  $("btnWrap").onclick = e => { const w = !cm.getOption("lineWrapping"); cm.setOption("lineWrapping", w); e.target.textContent = "Wrap: " + (w ? "on" : "off"); };
+  $("btnSync").onclick = e => { follow = !follow; e.target.textContent = follow ? ui.followOn : ui.followOff; };
+  $("btnWrap").onclick = e => { const w = !cm.getOption("lineWrapping"); cm.setOption("lineWrapping", w); e.target.textContent = w ? ui.wrapOn : ui.wrapOff; };
   $("btnReload").onclick = () => load();
   $("btnForce").onclick = () => save(true);
   // draggable splitter
@@ -1256,7 +1262,7 @@ window.addEventListener("DOMContentLoaded", () => {
     let resume = false;
     try { resume = localStorage.getItem(storageKey + ".review") === "on"; } catch (e) {}
     if (resume && !reviewActive && !$("btnReview").disabled) return toggleReview();
-  }).catch(() => setStatus("Load failed: start serve.py first", "err"));
+  }).catch(() => setStatus(ui.loadFailed, "err"));
   setInterval(poll, 4000);
 });
 </script>

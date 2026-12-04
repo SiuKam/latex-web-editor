@@ -28,6 +28,7 @@ class HubTests(unittest.TestCase):
         self.registry = self.root / "registry.json"
         self.env = {**os.environ, "HOME": temp.name, "USERPROFILE": temp.name,
                     "LATEX_EDITOR_REGISTRY": str(self.registry), "PYTHONDONTWRITEBYTECODE": "1"}
+        self.env.pop("LANG_UI", None)
         self.port = free_port()
         self.a = self.manuscript("alpha")
         self.b = self.manuscript("beta")
@@ -143,6 +144,34 @@ class HubTests(unittest.TestCase):
         self.assertEqual(self.request("/alpha/")[0], 404)
         self.assertTrue(self.a.exists())
 
+    def test_project_languages_are_independent_of_index_language(self):
+        self.cli("add", "alpha", self.a, "--lang", "zh")
+        self.cli("add", "beta", self.b)
+        self.assertEqual(json.loads(self.registry.read_text(encoding="utf-8"))["alpha"]["lang"], "zh")
+        self.server("hub.py", "serve")
+        self.assertIn(b'<html lang="en">', self.request("/")[2])
+        self.assertIn(b"<h1>LaTeX projects</h1>", self.request("/")[2])
+        for name, lang, render, loading, zoom, progress in (
+            ("alpha", "zh", "刷新预览", "加载中…", "缩小预览", "已审阅 {0} · 剩余 {1}"),
+            ("beta", "en", "Render", "Loading…", "Zoom preview out", "Reviewed {0} · Left {1}"),
+        ):
+            with self.subTest(name=name):
+                page = self.request(f"/latexeditor/{name}/")[2].decode()
+                self.assertIn(f'<html lang="{lang}">', page)
+                self.assertIn(f'>{render}</button>', page)
+                self.assertIn(f'id="status">{loading}</span>', page)
+                self.assertIn(f'aria-label="{zoom}"', page)
+                settings = json.loads(page.split("const projectSettings = ", 1)[1].split(";\n", 1)[0])
+                self.assertEqual(settings["lang"], lang)
+                self.assertEqual(settings["strings"]["progress"], progress)
+
+    def test_single_project_language_environment(self):
+        self.env["LANG_UI"] = "zh"
+        self.server("serve.py", self.a)
+        page = self.request("/")[2].decode()
+        self.assertIn('<html lang="zh">', page)
+        self.assertIn("<title>LaTeX 网页编辑器</title>", page)
+
     def test_image_metadata_from_both_mounts(self):
         images = self.root / "images"
         images.mkdir()
@@ -198,9 +227,10 @@ class HubTests(unittest.TestCase):
         self.assertEqual(backup.read_bytes(), example.read_bytes())
 
     def test_single_project_cli_overrides_environment(self):
-        self.env.update(TEX_FILE=str(self.b), BACKUP_DIR=str(self.root / "env-backups"),
+        self.env.update(LANG_UI="zh", TEX_FILE=str(self.b), BACKUP_DIR=str(self.root / "env-backups"),
                         REVIEW_BASELINE=str(self.a), REVIEW_STATE=str(self.root / "env-state.json"))
-        self.server("serve.py", self.a, "--backups", self.root / "cli-backups", "--baseline", self.b)
+        self.server("serve.py", self.a, "--lang", "en", "--backups", self.root / "cli-backups", "--baseline", self.b)
+        self.assertIn(b'<html lang="en">', self.request("/")[2])
         loaded = self.api("/api/load")
         self.assertEqual(loaded["text"], "alpha\n")
         self.api("/api/save", {"text": "edited\n", "base": loaded["version"]})
@@ -217,7 +247,10 @@ class HubTests(unittest.TestCase):
         self.cli("add", "alpha", self.a)
         self.assertEqual(self.cli("status").strip(), "Stopped")
         self.addCleanup(self.cli, "stop")
-        started = self.cli("start", "--port", self.port)
+        started = self.cli("start", "--port", self.port, "--lang", "zh")
+        index = self.request("/")[2].decode()
+        self.assertIn('<html lang="zh">', index)
+        self.assertIn("<h1>LaTeX 项目</h1>", index)
         self.assertIn("Running (PID", started)
         self.assertEqual(self.cli("status"), started)
         self.assertEqual(self.cli("start", "--port", self.port), started)

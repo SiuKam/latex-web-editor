@@ -14,7 +14,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 
-from serve import H, Project, atomic_text
+from serve import H, Project, UI_STRINGS, atomic_text
 
 HOME_DIR = Path.home() / ".latex-web-editor"
 PID_FILE = HOME_DIR / "hub.pid"
@@ -142,8 +142,10 @@ class HubHandler(H):
         if local == "/" and self.command in ("GET", "HEAD"):
             links = [f'<li><a href="{name}/">{html.escape(p.title or name)}</a></li>'
                      for name, (_, p) in sorted(projects.items())]
-            self._html(('<!doctype html><meta charset="utf-8"><title>LaTeX projects</title>'
-                        '<h1>LaTeX projects</h1><ul>' + "".join(links) + '</ul>').encode())
+            lang = self.server.lang
+            heading = UI_STRINGS[lang]["projects"]
+            self._html((f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>{heading}</title>'
+                        f'<h1>{heading}</h1><ul>' + "".join(links) + '</ul></html>').encode())
             return None
         name, slash, tail = local.removeprefix("/").partition("/")
         if name not in projects:
@@ -170,7 +172,7 @@ def change_registry(args):
                      if (value := getattr(args, key))}
             if not Path(entry["tex"]).is_file():
                 raise ValueError(f"no such manuscript: {entry['tex']}")
-            for key in ("title", "body_start_markers", "extra_css"):
+            for key in ("title", "body_start_markers", "extra_css", "lang"):
                 if (value := getattr(args, key)) is not None:
                     entry[key] = value
             entries[args.name] = entry
@@ -200,6 +202,7 @@ def run_server(args):
     with HubServer((args.host, args.port), HubHandler) as server:
         server.registry = Registry(args.registry)
         server.registry.snapshot()
+        server.lang = args.lang
         server.prefix = prefix
         url = f"http://{args.host}:{server.server_port}{prefix}/"
         print(f"Editor hub: {url}", flush=True)
@@ -247,7 +250,7 @@ def manage(args):
         if not record and args.command == "start":
             cmd = [sys.executable, str(Path(__file__).resolve()), "--registry", str(args.registry),
                    "serve", "--detached", "--host", args.host, "--port", str(args.port),
-                   "--prefix", args.prefix]
+                   "--prefix", args.prefix, "--lang", args.lang]
             options = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS}
                        if os.name == "nt" else {"start_new_session": True})
             with LOG_FILE.open("ab") as log:
@@ -281,6 +284,7 @@ def main():
     add.add_argument("tex")
     for flag in ("title", "image-dir", "backup-dir", "review-baseline", "review-state", "extra-css"):
         add.add_argument("--" + flag)
+    add.add_argument("--lang", choices=UI_STRINGS, help="project editor language (default: en)")
     add.add_argument("--body-marker", action="append", dest="body_start_markers")
     subs.add_parser("remove", help="unregister a project").add_argument("name")
     subs.add_parser("list", help="list registered projects")
@@ -288,6 +292,7 @@ def main():
         sub = subs.add_parser(command, help="run in the " + ("foreground" if command == "serve" else "background"))
         sub.add_argument("--host", default="127.0.0.1")
         sub.add_argument("--port", type=int, default=8790)
+        sub.add_argument("--lang", choices=UI_STRINGS, default="en", help="index language (default: en)")
         sub.add_argument("--prefix", default="/latexeditor")
         if command == "serve":
             sub.add_argument("--detached", action="store_true", help=argparse.SUPPRESS)

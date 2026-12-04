@@ -18,6 +18,7 @@ import argparse
 import html
 import json
 import os
+import re
 import shutil
 import stat
 import sys
@@ -32,6 +33,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 EDITOR = HERE / "editor.html"
+UI_STRINGS = json.loads((HERE / "ui_strings.json").read_text(encoding="utf-8"))
 BACKUP_EVERY_S = 600
 
 
@@ -51,7 +53,10 @@ def atomic_text(path, text):
 class Project:
     def __init__(self, tex, *, backup_dir=None, review_baseline=None, review_state=None,
                  image_dir=None, title=None, body_start_markers=(), extra_css="", allowed_hosts=(),
-                 name=None):
+                 name=None, lang="en"):
+        if lang not in ("en", "zh"):
+            raise ValueError("lang must be en or zh")
+        self.lang = lang
         self.name = name
         self.tex = Path(tex).expanduser().resolve()
         self.root = self.tex.parent
@@ -98,13 +103,16 @@ class Project:
 
     def page(self):
         page = EDITOR.read_text(encoding="utf-8")
-        settings = {"project": self.name, "markers": self.markers, "css": self.extra_css}
-        config = json.dumps(settings).replace("<", r"\u003c")
-        page = page.replace("/* project settings */ {}", config)
+        strings = UI_STRINGS[self.lang]
+        settings = {"project": self.name, "markers": self.markers, "css": self.extra_css,
+                    "lang": self.lang, "strings": strings}
+        config = json.dumps(settings, ensure_ascii=False).replace("<", r"\u003c")
+        markup, script = page.split("/* project settings */ {}", 1)
+        labels = {**strings, "lang": self.lang, "pageTitle": self.title or strings["editor"]}
         if self.title:
-            title = html.escape(self.title)
-            page = page.replace("<title>LaTeX web editor</title>", f"<title>{title}</title>")
-            page = page.replace('id="docName">LaTeX<', f'id="docName" data-project-title>{title}<')
+            markup = markup.replace('id="docName">LaTeX<', 'id="docName" data-project-title>{{pageTitle}}<')
+        markup = re.sub(r"\{\{(\w+)\}\}", lambda m: html.escape(labels[m[1]]), markup)
+        page = markup + config + script
         return page.encode("utf-8")
 
     def static_path(self, path):
@@ -318,6 +326,8 @@ def main():
     ap = argparse.ArgumentParser(description="Split-view LaTeX web editor (local server).")
     ap.add_argument("tex", nargs="?", default=env("TEX_FILE", str(HERE / "example" / "manuscript.tex")),
                     help="the .tex file to edit (env TEX_FILE; default: example/manuscript.tex)")
+    ap.add_argument("--lang", choices=UI_STRINGS, default=env("LANG_UI", "en"),
+                    help="editor language (env LANG_UI; default: en)")
     ap.add_argument("--port", type=int, default=int(env("PORT", "8765")), help="port (env PORT; default 8765)")
     ap.add_argument("--backups", default=env("BACKUP_DIR"),
                     help="backup folder (env BACKUP_DIR; default: <tex folder>/backups)")
@@ -328,8 +338,10 @@ def main():
                          "default: <baseline name>.review_state.json next to the baseline)")
     args = ap.parse_args()
 
+    if args.lang not in UI_STRINGS:
+        ap.error("LANG_UI must be en or zh")
     project = Project(args.tex, backup_dir=args.backups, review_baseline=args.baseline,
-                      review_state=args.state)
+                      review_state=args.state, lang=args.lang)
     if not project.tex.is_file():
         sys.exit("serve.py: no such file: %s" % project.tex)
     if project.baseline and not project.baseline.is_file():
