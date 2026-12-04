@@ -29,6 +29,7 @@ class HubTests(unittest.TestCase):
         self.env = {**os.environ, "HOME": temp.name, "USERPROFILE": temp.name,
                     "LATEX_EDITOR_REGISTRY": str(self.registry), "PYTHONDONTWRITEBYTECODE": "1"}
         self.env.pop("LANG_UI", None)
+        self.env.pop("BBL_FILE", None)
         self.port = free_port()
         self.a = self.manuscript("alpha")
         self.b = self.manuscript("beta")
@@ -106,6 +107,42 @@ class HubTests(unittest.TestCase):
         for path in (self.a, self.b):
             original, = (path.parent / ".work/backups").glob("*.tex")
             self.assertEqual(original.read_bytes(), (path.parent.name + "\n").encode())
+
+    def test_configured_bbl_is_project_scoped_and_read_only(self):
+        bbl = self.root / "build" / "alpha.bbl"
+        bbl.parent.mkdir()
+        content = "\\begin{thebibliography}{1}\n\\bibitem{first} First.\n\\end{thebibliography}\n"
+        bbl.write_text(content, encoding="utf-8")
+        self.a.with_suffix(".bbl").write_text("unused", encoding="utf-8")
+        self.cli("add", "alpha", self.a, "--bbl", bbl.relative_to(ROOT))
+        self.cli("add", "beta", self.b)
+        self.assertEqual(json.loads(self.registry.read_text())["alpha"]["bbl"], str(bbl))
+        self.server("hub.py", "serve")
+        data = self.api("/latexeditor/alpha/api/bbl")
+        self.assertEqual(data["text"], content)
+        self.assertEqual(self.api("/alpha/api/version")["bbl"], data["version"])
+        self.api("/beta/api/bbl?" + urlencode({"path": str(bbl)}), status=404)
+        self.api("/alpha/api/bbl", {"text": "edited"}, status=404)
+        self.assertEqual(bbl.read_text(encoding="utf-8"), content)
+        bbl.unlink()
+        self.api("/alpha/api/bbl", status=404)
+
+    def test_auto_bbl_tracks_creation_rebuild_and_removal(self):
+        self.server("serve.py", self.a)
+        self.api("/api/bbl", status=404)
+        original = self.api("/api/version")
+        bbl = self.a.with_suffix(".bbl")
+        versions = []
+        for content in ("first", "rebuilt"):
+            bbl.write_text(content, encoding="utf-8")
+            data = self.api("/api/bbl")
+            self.assertEqual(data["text"], content)
+            self.assertEqual(self.api("/api/version"), {**original, "bbl": data["version"]})
+            versions.append(data["version"])
+        self.assertNotEqual(*versions)
+        bbl.unlink()
+        self.api("/api/bbl", status=404)
+        self.assertEqual(self.api("/api/version"), original)
 
     def test_responsive_splitter(self):
         self.server("serve.py", str(self.a))

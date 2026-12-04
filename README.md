@@ -63,6 +63,13 @@ PNG when available.
 
 Stop the server with Ctrl+C.
 
+For BibTeX manuscripts, the preview reads the compiled `.bbl` alongside the
+`.tex` file (for example, `paper.bbl` for `paper.tex`). If your build writes it
+elsewhere, pass `--bbl build/paper.bbl` to `serve.py` or `hub.py add`.
+The preview numbers citations in compiled order, displays the references at
+`\bibliography{...}`, and refreshes when the file is rebuilt. Manuscripts with
+their own `\bibitem` entries use those entries.
+
 ## Multiple projects (hub)
 
 Register each manuscript once, then start one background server for all of them.
@@ -104,6 +111,7 @@ with the following fields. File and directory paths in JSON are absolute.
 | Field | Meaning |
 |---|---|
 | `tex` | Required manuscript file. Each project has its own save target. |
+| `bbl` | Optional path to the compiled BibTeX bibliography. |
 | `title` | Browser tab, toolbar and index label. The editor otherwise displays the filename. |
 | `lang` | Project editor language (`en` or `zh`, default `en`). |
 | `image_dir` | Additional static file directory searched after the manuscript folder. |
@@ -124,6 +132,7 @@ Command-line options override environment variables.
 | `--port` | `PORT` | `8765` | Port. The server always listens on `127.0.0.1` only. |
 | `--backups` | `BACKUP_DIR` | `<tex folder>/backups` | Where backups go. |
 | `--baseline` | `REVIEW_BASELINE` | none | Baseline file for review mode. |
+| `--bbl` | `BBL_FILE` | `<tex folder>/<tex stem>.bbl` | Compiled bibliography for the preview. |
 | `--state` | `REVIEW_STATE` | `<baseline>.review_state.json` next to the baseline | Records which changes you kept. |
 
 Example:

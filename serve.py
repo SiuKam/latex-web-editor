@@ -53,13 +53,14 @@ def atomic_text(path, text):
 class Project:
     def __init__(self, tex, *, backup_dir=None, review_baseline=None, review_state=None,
                  image_dir=None, title=None, body_start_markers=(), extra_css="", allowed_hosts=(),
-                 name=None, lang="en"):
+                 name=None, lang="en", bbl=None):
         if lang not in ("en", "zh"):
             raise ValueError("lang must be en or zh")
         self.lang = lang
         self.name = name
         self.tex = Path(tex).expanduser().resolve()
         self.root = self.tex.parent
+        self.bbl = Path(bbl).expanduser().resolve() if bbl else self.tex.with_suffix(".bbl")
         self.backups = Path(backup_dir).expanduser().resolve() if backup_dir else self.root / "backups"
         self.image_root = Path(image_dir).expanduser().resolve() if image_dir else self.root
         self.baseline = Path(review_baseline).expanduser().resolve() if review_baseline else None
@@ -75,6 +76,12 @@ class Project:
 
     def version(self):
         return str(self.tex.stat().st_mtime_ns) if self.tex.exists() else "0"
+
+    def bbl_path(self):
+        # A build may create the file after startup. Refuse redirected paths.
+        if self.bbl.resolve() != self.bbl or not self.bbl.is_file():
+            raise FileNotFoundError
+        return self.bbl
 
     def backup(self, force=False):
         now = time.time()
@@ -135,7 +142,7 @@ NO_BASELINE = "no review baseline (start serve.py with --baseline FILE)"
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".bmp", ".ico"}
 
 
-def image_version(info):
+def file_version(info):
     return f"{info.st_mtime_ns:x}-{info.st_size:x}"
 
 
@@ -223,7 +230,7 @@ class H(SimpleHTTPRequestHandler):
                         image = self.image_path("/" + name[len(mount):])
                     else:
                         image = self.image_path(name) if not name.startswith("/") else None
-                    versions[name] = image_version(image.stat()) if image else None
+                    versions[name] = file_version(image.stat()) if image else None
                 except (OSError, ValueError):
                     versions[name] = None
             return self._json(200, versions)
@@ -240,7 +247,7 @@ class H(SimpleHTTPRequestHandler):
                     return self.send_error(404)
                 with stream:
                     info = os.fstat(stream.fileno())
-                    self.immutable_image = requested_version == image_version(info)
+                    self.immutable_image = requested_version == file_version(info)
                     self.send_response(200)
                     self.send_header("Content-Type", self.guess_type(str(image)))
                     self.send_header("Content-Length", str(info.st_size))
@@ -257,8 +264,22 @@ class H(SimpleHTTPRequestHandler):
                                             "version": str(os.fstat(source.fileno()).st_mtime_ns)})
             except FileNotFoundError:
                 return self._json(404, {"error": "manuscript not found"})
+        if path == "/api/bbl":
+            try:
+                with p.bbl_path().open(encoding="utf-8-sig") as source:
+                    return self._json(200, {"text": source.read(),
+                                            "version": file_version(os.fstat(source.fileno()))})
+            except FileNotFoundError:
+                return self._json(404, {"error": "bibliography not found"})
+            except (OSError, UnicodeError):
+                return self._json(500, {"error": "could not read bibliography"})
         if path == "/api/version":
-            return self._json(200, {"version": p.version()})
+            versions = {"version": p.version()}
+            try:
+                versions["bbl"] = file_version(p.bbl_path().stat())
+            except OSError:
+                pass
+            return self._json(200, versions)
         if path in ("/api/review/baseline", "/api/review/state"):
             try:
                 text, digest = p.read_baseline()
@@ -331,6 +352,8 @@ def main():
     ap.add_argument("--port", type=int, default=int(env("PORT", "8765")), help="port (env PORT; default 8765)")
     ap.add_argument("--backups", default=env("BACKUP_DIR"),
                     help="backup folder (env BACKUP_DIR; default: <tex folder>/backups)")
+    ap.add_argument("--bbl", default=env("BBL_FILE"),
+                    help="compiled bibliography (env BBL_FILE; default: .bbl alongside the .tex)")
     ap.add_argument("--baseline", default=env("REVIEW_BASELINE"),
                     help="baseline .tex for review mode (env REVIEW_BASELINE; default: none)")
     ap.add_argument("--state", default=env("REVIEW_STATE"),
@@ -341,7 +364,7 @@ def main():
     if args.lang not in UI_STRINGS:
         ap.error("LANG_UI must be en or zh")
     project = Project(args.tex, backup_dir=args.backups, review_baseline=args.baseline,
-                      review_state=args.state, lang=args.lang)
+                      review_state=args.state, lang=args.lang, bbl=args.bbl)
     if not project.tex.is_file():
         sys.exit("serve.py: no such file: %s" % project.tex)
     if project.baseline and not project.baseline.is_file():

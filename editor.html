@@ -172,6 +172,7 @@ function tex2html(src, display) {
 }
 // read a balanced {...} group starting at s[i]=='{' ; returns [content, nextIndex]
 function group(s, i) {
+  while (i < s.length && /\s/.test(s[i])) i++;
   if (s[i] !== "{") return ["", i];
   let d = 0, j = i;
   for (; j < s.length; j++) {
@@ -219,7 +220,7 @@ function renderInline(s, ctx) {
       if (cmd in SIMPLE) { o += SIMPLE[cmd]; if (/[a-zA-Z]$/.test(cmd)) { if (s[i] === "{" && s[i + 1] === "}") i += 2; else while (s[i] === " ") i++; } continue; }
       // Font declarations affect PDF layout only; CSS sets the preview size.
       if (cmd === "\\fontsize") { const [, n1] = group(s, i); const [, n2] = group(s, n1); i = n2; continue; }
-      if (cmd === "\\selectfont" || cmd === "\\makeatletter" || cmd === "\\makeatother") continue;
+      if (cmd === "\\selectfont" || cmd === "\\makeatletter" || cmd === "\\makeatother" || cmd === "\\newblock") continue;
       if (cmd in WRAP) { const [g, n] = group(s, i); i = n; o += "<" + WRAP[cmd] + ">" + renderInline(g, ctx) + "</" + WRAP[cmd] + ">"; continue; }
       if (cmd === "\\label") { const [, n] = group(s, i); i = n; continue; }
       if (cmd === "\\ref" || cmd === "\\eqref" || cmd === "\\autoref") {
@@ -241,7 +242,7 @@ function renderInline(s, ctx) {
         if (label) o += "<sup>*</sup>";
         continue;
       }
-      if (cmd === "\\url") { const [g, n] = group(s, i); i = n; o += escHtml(g); continue; }
+      if (cmd === "\\url" || cmd === "\\path") { const [g, n] = group(s, i); i = n; o += escHtml(g); continue; }
       if (cmd === "\\href") { const [, n1] = group(s, i); const [g, n] = group(s, n1); i = n; o += renderInline(g, ctx); continue; }
       if (cmd === "\\vspace" || cmd === "\\hspace") { const [, n] = group(s, i); i = n; continue; }
       if (cmd === "\\tablenote") { const [g, n] = group(s, i); i = n; o += renderInline(g, ctx); continue; }
@@ -253,6 +254,9 @@ function renderInline(s, ctx) {
     else if (c === "'" && s[i + 1] === "'") { o += "”"; i += 2; }
     else if (c === "`") { o += "‘"; i++; }
     else if (c === "'") { o += "’"; i++; }
+    else if (c === "{" && /^\{\\em\s/.test(s.slice(i, i + 5))) {
+      const [g, n] = group(s, i); i = n; o += "<em>" + renderInline(g.slice(3).trimStart(), ctx) + "</em>";
+    }
     else if (c === "{" || c === "}") { i++; }
     else if (c === "<") { o += "&lt;"; i++; } else if (c === ">") { o += "&gt;"; i++; } else if (c === "&") { o += "&amp;"; i++; }
     else { o += c; i++; }
@@ -368,7 +372,10 @@ function parse(text) {
     if (/^(?:\\label\{[^}]+\}\s*)+$/.test(tr) && !cur && blocks.length && blocks[blocks.length - 1].type === "head") {
       blocks[blocks.length - 1].labelText += tr; blocks[blocks.length - 1].to = i; continue;
     }
-    if (/^\\(maketitle|tableofcontents|clearpage|newpage|linenumbers|begin\{frontmatter\}|end\{frontmatter\}|bibliographystyle\{.*\}|bibliography\{.*\})\s*$/.test(tr)) { flush(); continue; }
+    if (/^(?:\\bibliographystyle\s*\{[^}]*\}\s*)?\\bibliography\s*\{[^}]*\}\s*$/.test(tr)) {
+      flush(); blocks.push({type: "bibliography", text: tr, from: i, to: i}); continue;
+    }
+    if (/^\\(maketitle|tableofcontents|clearpage|newpage|linenumbers|begin\{frontmatter\}|end\{frontmatter\}|bibliographystyle\s*\{.*\})\s*$/.test(tr)) { flush(); continue; }
     if ((m = /^\\(title|author|affiliation|address|ead|cortext|fntext)\b/.exec(tr))) { flush(); blocks.push({type: "front", kind: m[1], text: tr, from: i, to: i}); continue; }
     if (tr === "") { flush(); continue; }
     if (inBib && /^\\bibitem/.test(tr)) { flush(); cur = {type: "bib", text: line, from: i, to: i}; continue; }
@@ -378,9 +385,33 @@ function parse(text) {
   flush();
   return blocks;
 }
+const bibItem = /^\\bibitem\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}\s*/;
+function compiledEntries(text) {
+  const entries = [];
+  let inside = false;
+  for (const raw of text.split("\n")) {
+    const line = stripComments(raw).trim();
+    if (/^\\begin\{thebibliography\}/.test(line)) { inside = true; continue; }
+    if (!inside || !line) continue;
+    if (/^\\end\{thebibliography\}/.test(line)) break;
+    const item = bibItem.exec(line);
+    if (item) entries.push({key: item[1], text: line.slice(item[0].length)});
+    else if (entries.length) entries[entries.length - 1].text += " " + line;
+  }
+  return entries;
+}
+function referenceHtml(num, body) {
+  return (num === 1 ? "<h2>References</h2>" : "") + "<div class=\"bib\"><p>[" + (num || "?") + "]\u2002" + body + "</p></div>";
+}
+let bblEntries = [], bblVersion = null;
 function render(text, reviewForBlock) {
   const blocks = parse(text);
-  const ctx = {labels: {}, bib: {}};
+  const ctx = {labels: {}, bib: Object.create(null)};
+  const bibliography = blocks.find(b => b.type === "bibliography");
+  if (bibliography && !blocks.some(b => b.type === "bib" && bibItem.test(b.text.trimStart()))) {
+    bibliography.entries = bblEntries;
+    bblEntries.forEach((entry, i) => { ctx.bib[entry.key] = i + 1; });
+  }
   const cnt = {section: 0, subsection: 0, subsubsection: 0, figure: 0, table: 0, equation: 0, bib: 0};
   const outline = [];
   let inAppendix = false, appendixIndex = 0, sectionPrefix = "0";
@@ -416,7 +447,7 @@ function render(text, reviewForBlock) {
       if (num !== null && (inAppendix || sectionReset.has(base))) num = sectionPrefix + "." + num;
       b.num = num;
     } else if (b.type === "bib") {
-      const m = /\\bibitem(?:\[[^\]]*\])?\{([^}]*)\}/.exec(b.text);
+      const m = bibItem.exec(b.text.trimStart());
       if (m) { ctx.bib[m[1]] = ++cnt.bib; b.num = cnt.bib; }
     }
     if (b.type !== "bib") { const re = /\\label\{([^}]*)\}/g; let m; while ((m = re.exec(b.labelText || b.text))) if (num !== null) ctx.labels[m[1]] = num; }
@@ -427,6 +458,7 @@ function render(text, reviewForBlock) {
   const isDisplay = b => b && /^(equation|align|gather)\*?$/.test(b.env || "");
   blocks.forEach((b, idx) => {
     if (b.type === "appendix" || b.type === "counterwithin") return;
+    if (b.type === "bibliography" && !b.entries?.length) return;
     const review = ctx.review = reviewForBlock ? reviewForBlock(idx) : null;
     let inner = "";
     if (b.type === "head") {
@@ -448,8 +480,9 @@ function render(text, reviewForBlock) {
     } else if (b.type === "para") {
       inner = "<p>" + inline(b.text, ctx) + "</p>";
     } else if (b.type === "bib") {
-      const t = b.text.replace(/\\bibitem(?:\[[^\]]*\])?\{[^}]*\}\s*/, "");
-      inner = (b.num === 1 ? "<h2>References</h2>" : "") + "<div class=\"bib\"><p>[" + (b.num || "?") + "]\u2002" + inline(t, ctx) + "</p></div>";
+      inner = referenceHtml(b.num, inline(b.text.trimStart().replace(bibItem, ""), ctx));
+    } else if (b.type === "bibliography") {
+      inner = b.entries.map((entry, i) => referenceHtml(i + 1, renderInline(entry.text.trim(), ctx))).join("");
     } else {
       const base = b.env.replace("*", "");
       const body = b.text.replace(/\\begin\{[^}]*\}(\[[^\]]*\])?/, "").replace(new RegExp("\\\\end\\{" + b.env.replace("*", "\\*") + "\\}\\s*$"), "");
@@ -1160,6 +1193,14 @@ function markActive(scroll) {
     if (r.top < R.top + 40 || r.bottom > R.bottom - 40) right.scrollTop += r.top - R.top - R.height * 0.3;
   }
 }
+async function loadBibliography() {
+  const response = await fetch("api/bbl");
+  if (!response.ok && response.status !== 404) return;
+  const result = response.ok ? await response.json() : {text: "", version: null};
+  bblEntries = compiledEntries(result.text);
+  bblVersion = result.version;
+  if (reviewBase) reviewBase.ctx = render(reviewBase.text).ctx;
+}
 async function load() {
   const r = await (await fetch("api/load")).json();
   version = r.version; savedText = r.text;
@@ -1192,6 +1233,10 @@ function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(() => 
 async function poll() {
   try {
     const j = await (await fetch("api/version")).json();
+    if ((j.bbl ?? null) !== bblVersion) {
+      await loadBibliography();
+      doRender();
+    }
     if (j.version !== version && !saving) {
       if (cm.getValue() === savedText) { const cur = cm.getCursor(), sc = cm.getScrollInfo(); await load(); cm.setCursor(cur); cm.scrollTo(sc.left, sc.top); setStatus(ui.loadedNew); }
       else { conflict = true; $("conflict").style.display = "block"; setStatus(ui.unsaved, "err"); }
@@ -1305,7 +1350,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("btnForce").onclick = () => save(true);
   initSplitter();
   window.addEventListener("beforeunload", e => { if (cm.getValue() !== savedText) { e.preventDefault(); e.returnValue = ""; } });
-  load().then(() => {
+  loadBibliography().catch(() => {}).then(load).then(() => {
     let resume = false;
     try { resume = localStorage.getItem(storageKey + ".review") === "on"; } catch (e) {}
     if (resume && !reviewActive && !$("btnReview").disabled) return toggleReview();

@@ -21,7 +21,7 @@ PID_FILE = HOME_DIR / "hub.pid"
 STOP_FILE = HOME_DIR / "hub.stop"
 LOG_FILE = HOME_DIR / "hub.log"
 SLUG = re.compile(r"[a-z0-9-]+")
-PATH_FIELDS = ("tex", "image_dir", "backup_dir", "review_baseline", "review_state")
+PATH_FIELDS = ("tex", "bbl", "image_dir", "backup_dir", "review_baseline", "review_state")
 
 
 @contextmanager
@@ -282,7 +282,7 @@ def main():
     add = subs.add_parser("add", help="register or update a project")
     add.add_argument("name")
     add.add_argument("tex")
-    for flag in ("title", "image-dir", "backup-dir", "review-baseline", "review-state", "extra-css"):
+    for flag in ("title", "bbl", "image-dir", "backup-dir", "review-baseline", "review-state", "extra-css"):
         add.add_argument("--" + flag)
     add.add_argument("--lang", choices=UI_STRINGS, help="project editor language (default: en)")
     add.add_argument("--body-marker", action="append", dest="body_start_markers")
