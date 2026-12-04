@@ -42,7 +42,7 @@ body{background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"Helvetic
 #conflict button{margin-left:8px;font:inherit;border:0;border-radius:5px;padding:2px 9px;cursor:pointer}
 #main{flex:1;display:flex;min-height:0}
 #left{width:50%;min-width:200px;display:flex;flex-direction:column;min-height:0}
-#split{width:6px;cursor:col-resize;background:var(--line);flex:none}
+#split{width:6px;cursor:col-resize;background:var(--line);flex:none;touch-action:none;user-select:none}
 #right{flex:1;min-width:200px;overflow:auto;padding:22px 16px 60px;background:var(--bg)}
 .CodeMirror{height:100%;font:13px/1.55 "SF Mono",Menlo,Consolas,monospace;background:var(--panel);color:var(--ink)}
 .CodeMirror-gutters{background:var(--panel);border-right:1px solid var(--line)}
@@ -90,7 +90,12 @@ body{background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"Helvetic
 #paper .unk{color:var(--warn);font-family:Menlo,monospace;font-size:.8em;background:rgba(179,38,30,.08);border-radius:3px;padding:0 2px}
 #paper .cite,#paper .xref{color:var(--accent)}
 #paper ul,#paper ol{margin:0 0 .75em 1.4em;padding:0}
-@media (max-width:760px){#main{flex-direction:column}#left{width:100%!important;height:50%}#split{display:none}#paper{padding:22px 18px}#paper.lnon{padding-left:44px}}
+@media (max-width:760px), (orientation:portrait){
+  #main{flex-direction:column}
+  #left{width:100%;height:50%;min-width:0}
+  #split{width:100%;height:10px;cursor:row-resize}
+}
+@media (max-width:760px){#paper{padding:22px 18px}#paper.lnon{padding-left:44px}}
 </style>
 </head>
 <body>
@@ -1193,6 +1198,52 @@ async function poll() {
     }
   } catch (e) {}
 }
+function initSplitter() {
+  const layout = window.matchMedia("(max-width:760px), (orientation:portrait)");
+  const main = $("main"), left = $("left"), split = $("split");
+  let dimension, key, pointerId = null;
+
+  function finishDrag() {
+    if (pointerId === null) return;
+    if (split.hasPointerCapture(pointerId)) split.releasePointerCapture(pointerId);
+    pointerId = null;
+    try { localStorage.setItem(key, String(parseFloat(left.style[dimension]))); } catch (e) {}
+    scheduleNumber();
+  }
+  function restoreLayout() {
+    finishDrag();
+    dimension = layout.matches ? "height" : "width";
+    key = storageKey + ".split." + dimension;
+    left.style.removeProperty(layout.matches ? "width" : "height");
+    let ratio = 50;
+    try {
+      const saved = Number(localStorage.getItem(key));
+      if (saved >= 15 && saved <= 85) ratio = saved;
+    } catch (e) {}
+    left.style[dimension] = ratio + "%";
+    cm.refresh();
+    scheduleNumber();
+  }
+  split.addEventListener("pointerdown", e => {
+    if (pointerId !== null || e.button !== 0) return;
+    e.preventDefault();
+    split.setPointerCapture(e.pointerId);
+    pointerId = e.pointerId;
+  });
+  split.addEventListener("pointermove", e => {
+    if (e.pointerId !== pointerId) return;
+    const rect = main.getBoundingClientRect();
+    const offset = dimension === "height" ? e.clientY - rect.top : e.clientX - rect.left;
+    if (!rect[dimension]) return;
+    left.style[dimension] = Math.min(85, Math.max(15, offset / rect[dimension] * 100)) + "%";
+    cm.refresh();
+  });
+  for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    split.addEventListener(event, e => { if (e.pointerId === pointerId) finishDrag(); });
+  }
+  layout.addEventListener("change", restoreLayout);
+  restoreLayout();
+}
 window.addEventListener("DOMContentLoaded", () => {
   $("right").addEventListener("wheel", releasePreviewAnchor, {passive: true});
   $("right").addEventListener("keydown", releasePreviewAnchor);
@@ -1252,11 +1303,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("btnWrap").onclick = e => { const w = !cm.getOption("lineWrapping"); cm.setOption("lineWrapping", w); e.target.textContent = w ? ui.wrapOn : ui.wrapOff; };
   $("btnReload").onclick = () => load();
   $("btnForce").onclick = () => save(true);
-  // draggable splitter
-  let drag = false;
-  $("split").addEventListener("mousedown", () => { drag = true; document.body.style.userSelect = "none"; });
-  window.addEventListener("mousemove", e => { if (drag) { $("left").style.width = Math.min(85, Math.max(15, e.clientX / window.innerWidth * 100)) + "%"; cm.refresh(); } });
-  window.addEventListener("mouseup", () => { if (drag) scheduleNumber(); drag = false; document.body.style.userSelect = ""; });
+  initSplitter();
   window.addEventListener("beforeunload", e => { if (cm.getValue() !== savedText) { e.preventDefault(); e.returnValue = ""; } });
   load().then(() => {
     let resume = false;

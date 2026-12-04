@@ -107,6 +107,18 @@ class HubTests(unittest.TestCase):
             original, = (path.parent / ".work/backups").glob("*.tex")
             self.assertEqual(original.read_bytes(), (path.parent.name + "\n").encode())
 
+    def test_responsive_splitter(self):
+        self.server("serve.py", str(self.a))
+        status, _, page = self.request("/")
+        self.assertEqual(status, 200)
+        query = b"(max-width:760px), (orientation:portrait)"
+        self.assertIn(b"@media " + query, page)
+        self.assertIn(b'window.matchMedia("' + query + b'")', page)
+        for hook in (b"touch-action:none", b"cursor:row-resize", b'"pointerdown"',
+                     b'"pointermove"', b'"pointerup"', b"setPointerCapture"):
+            with self.subTest(hook=hook):
+                self.assertIn(hook, page)
+
     def test_origin_and_static_containment(self):
         self.cli("add", "alpha", self.a)
         self.server("hub.py", "serve")

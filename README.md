@@ -1,8 +1,8 @@
 # LaTeX web editor
 
-A small split-view editor for a single LaTeX file: source on the left
-(CodeMirror), a readable preview on the right (rendered in the browser with
-KaTeX). A tiny local server reads and writes the `.tex` file and keeps
+A small split-view editor for a single LaTeX file, with source editing in
+CodeMirror and a readable preview rendered in the browser with
+KaTeX. A tiny local server reads and writes the `.tex` file and keeps
 timestamped backups. No build step and no dependencies beyond Python 3's
 standard library; the page loads CodeMirror and KaTeX from cdnjs.
 
@@ -12,7 +12,10 @@ LaTeX well enough to read a paper while editing it. Use `pdflatex` (see
 
 ## Features
 
-- Split view with a draggable divider; click a preview block to jump to its source,
+- The source sits above the preview in portrait windows or at widths up to 760 px,
+  and to its left otherwise. Drag the divider to resize the panes. The browser
+  remembers a separate split for each layout.
+- Click a preview block to jump to its source,
   and the preview follows the cursor (toggle **Follow**).
 - Section outline drop-down for quick navigation.
 - Zoom the preview from 50% to 200% with **− / +** or Ctrl/⌘ + mouse wheel. With the preview focused, use Ctrl/⌘ + **=**, **−**, or **0**. Click the percentage to reset to 100%. The browser remembers your zoom level.
