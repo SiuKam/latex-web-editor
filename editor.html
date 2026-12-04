@@ -192,6 +192,15 @@ function stripComments(line) {
   return o;
 }
 const SIMPLE = {"\\%":"%","\\&":"&amp;","\\#":"#","\\_":"_","\\$":"$","\\{":"{","\\}":"}","\\,":"\u2009","\\ ":" ","\\\\":"<br>","\\textasciitilde":"~","\\textasciicircum":"^","\\textbackslash":"\\","\\ldots":"…","\\dots":"…","\\par":"<br>","\\noindent":"","\\centering":"","\\small":"","\\footnotesize":"","\\quad":"\u2003","\\newline":"<br>","\\LaTeX":"LaTeX","\\TeX":"TeX","\\O":"\u00d8","\\o":"\u00f8","\\textdegree":"°"};
+Object.assign(SIMPLE, {
+  "\\ss":"ß", "\\aa":"å", "\\AA":"Å", "\\ae":"æ", "\\AE":"Æ", "\\oe":"œ",
+  "\\OE":"Œ", "\\l":"ł", "\\L":"Ł", "\\i":"ı", "\\j":"ȷ"
+});
+const TEXT_ACCENTS = {
+  '\\"':"\u0308", "\\'":"\u0301", "\\`":"\u0300", "\\^":"\u0302", "\\~":"\u0303",
+  "\\=":"\u0304", "\\.":"\u0307", "\\u":"\u0306", "\\v":"\u030C", "\\H":"\u030B",
+  "\\c":"\u0327", "\\k":"\u0328", "\\r":"\u030A"
+};
 const WRAP = {"\\textbf":"b","\\emph":"em","\\textit":"em","\\textsubscript":"sub","\\textsuperscript":"sup","\\underline":"u","\\texttt":"code","\\textrm":"span","\\mbox":"span","\\text":"span"};
 function inline(s, ctx) {
   return ctx.review ? ctx.review.inline(s, ctx) : renderInline(s, ctx);
@@ -217,6 +226,16 @@ function renderInline(s, ctx) {
       const m = /^\\([a-zA-Z]+\*?|.)/.exec(s.slice(i));
       const cmd = m ? m[0] : "\\";
       i += cmd.length;
+      if (cmd in TEXT_ACCENTS) {
+        const arg = /^\s*(?:\{(\\[ij]|\p{L})\}|(\\[ij](?![a-zA-Z])|\p{L}))/u.exec(s.slice(i));
+        if (arg) {
+          // Accented dotless commands compose with the ordinary i or j base.
+          const base = (arg[1] || arg[2]).replace("\\", "");
+          o += (base + TEXT_ACCENTS[cmd]).normalize("NFC");
+          i += arg[0].length;
+          continue;
+        }
+      }
       if (cmd in SIMPLE) { o += SIMPLE[cmd]; if (/[a-zA-Z]$/.test(cmd)) { if (s[i] === "{" && s[i + 1] === "}") i += 2; else while (s[i] === " ") i++; } continue; }
       // Font declarations affect PDF layout only; CSS sets the preview size.
       if (cmd === "\\fontsize") { const [, n1] = group(s, i); const [, n2] = group(s, n1); i = n2; continue; }
@@ -476,7 +495,7 @@ function render(text, reviewForBlock) {
       else if (b.kind === "author") inner = "<span class=\"fm au\">" + inline(g, ctx) + (opt ? "<sup>" + escHtml(opt) + "</sup>" : "") + "</span>";
       else if (b.kind === "cortext") inner = "<p class=\"fm\">* " + inline(g, ctx) + "</p>";
       else if (b.kind === "ead") inner = "<p class=\"fm\">" + inline(g, ctx) + "</p>";
-      else { g = g.replace(/(organization|addressline|city|postcode|state|country)\s*=\s*/g, "").replace(/[{}]/g, ""); inner = "<p class=\"fm\">" + (opt ? "<sup>" + escHtml(opt) + "</sup> " : "") + inline(g, ctx) + "</p>"; }
+      else { g = g.replace(/(organization|addressline|city|postcode|state|country)\s*=\s*/g, ""); inner = "<p class=\"fm\">" + (opt ? "<sup>" + escHtml(opt) + "</sup> " : "") + inline(g, ctx) + "</p>"; }
     } else if (b.type === "para") {
       inner = "<p>" + inline(b.text, ctx) + "</p>";
     } else if (b.type === "bib") {

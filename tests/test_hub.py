@@ -144,6 +144,13 @@ class HubTests(unittest.TestCase):
         self.api("/api/bbl", status=404)
         self.assertEqual(self.api("/api/version"), original)
 
+    def test_served_editor_has_text_accents(self):
+        self.server("serve.py", self.a)
+        status, _, page = self.request("/")
+        self.assertEqual(status, 200)
+        self.assertIn(b'if (cmd in TEXT_ACCENTS)', page)
+        self.assertIn(b'.normalize("NFC")', page)
+
     def test_responsive_splitter(self):
         self.server("serve.py", str(self.a))
         status, _, page = self.request("/")
