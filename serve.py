@@ -15,57 +15,110 @@ Configuration (command-line options override environment variables):
     REVIEW_STATE     JSON file for kept changes (default: next to the baseline)
 """
 import argparse
+import html
 import json
 import os
 import shutil
+import stat
 import sys
+import tempfile
 import time
 from hashlib import sha256
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 EDITOR = HERE / "editor.html"
 BACKUP_EVERY_S = 600
-WRITE_LOCK = Lock()
-
-# Filled in by main().
-TEX = ROOT = BACKUPS = BASELINE = STATE = None
-_last_backup = 0.0
 
 
-def version():
-    return str(TEX.stat().st_mtime_ns) if TEX.exists() else "0"
+def atomic_text(path, text):
+    stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="",
+                                         dir=path.parent, delete=False)
+    try:
+        with stream:
+            stream.write(text)
+        if os.name != "nt" and path.exists():
+            os.chmod(stream.name, stat.S_IMODE(path.stat().st_mode))
+        os.replace(stream.name, path)
+    finally:
+        Path(stream.name).unlink(missing_ok=True)
 
 
-def backup(force=False):
-    global _last_backup
-    if not TEX.exists():
-        return
-    now = time.time()
-    if not force and now - _last_backup < BACKUP_EVERY_S:
-        return
-    BACKUPS.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(TEX, BACKUPS / (TEX.stem + "_" + time.strftime("%Y%m%dT%H%M%S") + ".tex"))
-    _last_backup = now
+class Project:
+    def __init__(self, tex, *, backup_dir=None, review_baseline=None, review_state=None,
+                 image_dir=None, title=None, body_start_markers=(), extra_css="", allowed_hosts=(),
+                 name=None):
+        self.name = name
+        self.tex = Path(tex).expanduser().resolve()
+        self.root = self.tex.parent
+        self.backups = Path(backup_dir).expanduser().resolve() if backup_dir else self.root / "backups"
+        self.image_root = Path(image_dir).expanduser().resolve() if image_dir else self.root
+        self.baseline = Path(review_baseline).expanduser().resolve() if review_baseline else None
+        self.state = Path(review_state).expanduser().resolve() if review_state else None
+        if self.baseline and not self.state:
+            self.state = self.baseline.with_suffix(".review_state.json")
+        self.title = title
+        self.markers = body_start_markers
+        self.extra_css = extra_css
+        self.allowed_hosts = {host.lower() for host in allowed_hosts}
+        self.lock = Lock()
+        self.last_backup = 0.0
 
+    def version(self):
+        return str(self.tex.stat().st_mtime_ns) if self.tex.exists() else "0"
 
-def baseline():
-    if BASELINE is None:
+    def backup(self, force=False):
+        now = time.time()
+        if not self.tex.exists() or (not force and now - self.last_backup < BACKUP_EVERY_S):
+            return
+        self.backups.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%dT%H%M%S")
+        target = self.backups / f"{self.tex.stem}_{stamp}.tex"
+        if target.exists():
+            target = self.backups / f"{self.tex.stem}_{stamp}_{time.time_ns()}.tex"
+        shutil.copy2(self.tex, target)
+        self.last_backup = now
+
+    def read_baseline(self):
+        if self.baseline is None:
+            raise FileNotFoundError
+        data = self.baseline.read_bytes()
+        return data.decode("utf-8"), sha256(data).hexdigest()
+
+    def kept_changes(self, digest):
+        if self.state.exists():
+            state = json.loads(self.state.read_text(encoding="utf-8"))
+            if state.get("baseline") == digest:
+                return set(state["kept"])
+        return set()
+
+    def page(self):
+        page = EDITOR.read_text(encoding="utf-8")
+        settings = {"project": self.name, "markers": self.markers, "css": self.extra_css}
+        config = json.dumps(settings).replace("<", r"\u003c")
+        page = page.replace("/* project settings */ {}", config)
+        if self.title:
+            title = html.escape(self.title)
+            page = page.replace("<title>LaTeX web editor</title>", f"<title>{title}</title>")
+            page = page.replace('id="docName">LaTeX<', f'id="docName" data-project-title>{title}<')
+        return page.encode("utf-8")
+
+    def static_path(self, path):
+        # Validate before joining. Windows also accepts backslashes, drive paths and streams.
+        name = unquote(path).removeprefix("/")
+        if any(c in name for c in ("\\", ":", "\x00")) or ".." in name.split("/") or name.startswith("/"):
+            raise ValueError("invalid static path")
+        for root in dict.fromkeys((self.root, self.image_root)):
+            file = (root / name).resolve()
+            if not file.is_relative_to(root):
+                raise ValueError("outside project")
+            if file.exists():
+                return file
         raise FileNotFoundError
-    data = BASELINE.read_bytes()
-    return data.decode("utf-8"), sha256(data).hexdigest()
-
-
-def kept_changes(digest):
-    if STATE.exists():
-        state = json.loads(STATE.read_text(encoding="utf-8"))
-        if state.get("baseline") == digest:
-            return set(state["kept"])
-    return set()
 
 
 NO_BASELINE = "no review baseline (start serve.py with --baseline FILE)"
@@ -79,9 +132,46 @@ def image_version(info):
 
 
 class H(SimpleHTTPRequestHandler):
-    def __init__(self, *a, **k):
-        # Static files (figures etc.) are served from the folder of the .tex file.
-        super().__init__(*a, directory=str(ROOT), **k)
+    def select_project(self, path):
+        self.project = self.server.project
+        self.mounts = ("/",)
+        return path
+
+    def _html(self, data):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def translate_path(self, path):
+        # SimpleHTTPRequestHandler calls this only after static_path has checked containment.
+        return str(self.static_file)
+
+    def redirect_directory(self, path):
+        # Relative redirects also work when a proxy removes the public mount.
+        target = path.rsplit("/", 1)[-1] + "/"
+        query = urlsplit(self.path).query
+        self.send_response(301)
+        self.send_header("Location", target + ("?" + query if query else ""))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def static(self, path):
+        try:
+            self.static_file = self.project.static_path(path)
+            if self.static_file.is_dir():
+                if not path.endswith("/"):
+                    return self.redirect_directory(path)
+                for index in ("index.html", "index.htm"):
+                    if (self.static_file / index).exists():
+                        self.project.static_path(path.rstrip("/") + "/" + index)
+        except (ValueError, OSError):
+            return self.send_error(404)
+        if self.command == "HEAD":
+            return super().do_HEAD()
+        return super().do_GET()
 
     def _json(self, code, obj):
         data = json.dumps(obj).encode("utf-8")
@@ -98,26 +188,43 @@ class H(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def image_path(self, path):
-        candidate = Path(self.translate_path(path)).resolve()
-        if candidate.suffix.lower() in IMAGE_TYPES and candidate.is_relative_to(ROOT) and candidate.is_file():
+        candidate = self.project.static_path(path)
+        if candidate.suffix.lower() in IMAGE_TYPES and candidate.is_file():
             return candidate
         return None
 
+    def do_HEAD(self):
+        path = self.select_project(urlsplit(self.path).path)
+        if path in ("/", "/editor.html"):
+            return self._html(self.project.page())
+        if path is not None:
+            return self.static(path)
+
     def do_GET(self):
         route = urlsplit(self.path)
-        path = route.path
+        path = self.select_project(route.path)
+        if path is None:
+            return
+        p = self.project
         if path == "/api/image-meta":
             versions = {}
             for name in dict.fromkeys(parse_qs(route.query).get("path", [])):
                 try:
-                    image = self.image_path(name)
+                    mount = next((m for m in self.mounts if name.startswith(m)), None)
+                    if mount:
+                        image = self.image_path("/" + name[len(mount):])
+                    else:
+                        image = self.image_path(name) if not name.startswith("/") else None
                     versions[name] = image_version(image.stat()) if image else None
                 except (OSError, ValueError):
                     versions[name] = None
             return self._json(200, versions)
         requested_version = parse_qs(route.query).get("v", [None])[0]
         if requested_version and Path(path).suffix.lower() in IMAGE_TYPES:
-            image = self.image_path(path)
+            try:
+                image = self.image_path(path)
+            except (OSError, ValueError):
+                image = None
             if image:
                 try:
                     stream = image.open("rb")
@@ -134,35 +241,37 @@ class H(SimpleHTTPRequestHandler):
                     self.copyfile(stream, self.wfile)
                 return
         if path in ("/", "/editor.html"):
-            data = EDITOR.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-            return
+            return self._html(p.page())
         if path == "/api/load":
-            with WRITE_LOCK, TEX.open(encoding="utf-8") as source:
-                return self._json(200, {"text": source.read(), "name": TEX.name,
-                                        "version": str(os.fstat(source.fileno()).st_mtime_ns)})
+            try:
+                with p.lock, p.tex.open(encoding="utf-8") as source:
+                    return self._json(200, {"text": source.read(), "name": p.tex.name,
+                                            "version": str(os.fstat(source.fileno()).st_mtime_ns)})
+            except FileNotFoundError:
+                return self._json(404, {"error": "manuscript not found"})
         if path == "/api/version":
-            return self._json(200, {"version": version()})
+            return self._json(200, {"version": p.version()})
         if path in ("/api/review/baseline", "/api/review/state"):
             try:
-                text, digest = baseline()
+                text, digest = p.read_baseline()
             except FileNotFoundError:
                 return self._json(404, {"error": NO_BASELINE})
             if path.endswith("/baseline"):
                 return self._json(200, {"text": text, "sha256": digest})
-            return self._json(200, {"baseline": digest, "kept": sorted(kept_changes(digest))})
-        return super().do_GET()
+            return self._json(200, {"baseline": digest, "kept": sorted(p.kept_changes(digest))})
+        return self.static(path)
 
     def do_POST(self):
-        if self.path not in ("/api/save", "/api/review/state"):
+        path = self.select_project(urlsplit(self.path).path)
+        if path is None:
+            return
+        p = self.project
+        if path not in ("/api/save", "/api/review/state"):
             return self._json(404, {"error": "not found"})
         host = self.headers.get("Host", "")
         origin = self.headers.get("Origin")
-        if origin and origin.split("//")[-1] != host:
+        if ((p.allowed_hosts and host.lower() not in p.allowed_hosts)
+                or (origin and origin.lower() not in {f"http://{host.lower()}", f"https://{host.lower()}"})):
             return self._json(403, {"error": "cross-origin save refused"})
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
@@ -170,22 +279,21 @@ class H(SimpleHTTPRequestHandler):
             return self._json(400, {"error": "invalid JSON"})
         if not isinstance(body, dict):
             return self._json(400, {"error": "invalid request"})
-        with WRITE_LOCK:
-            if self.path == "/api/review/state":
+        with p.lock:
+            if path == "/api/review/state":
                 return self.keep_change(body)
             if not isinstance(body.get("text"), str):
                 return self._json(400, {"error": "missing text"})
-            if not body.get("force") and body.get("base") != version():
-                return self._json(409, {"error": "changed on disk", "version": version()})
-            backup()
-            tmp = TEX.with_suffix(".tex.tmp")
-            tmp.write_text(body["text"], encoding="utf-8")
-            os.replace(tmp, TEX)
-            return self._json(200, {"version": version()})
+            if not body.get("force") and body.get("base") != p.version():
+                return self._json(409, {"error": "changed on disk", "version": p.version()})
+            p.backup()
+            atomic_text(p.tex, body["text"])
+            return self._json(200, {"version": p.version()})
 
     def keep_change(self, body):
+        p = self.project
         try:
-            _, digest = baseline()
+            _, digest = p.read_baseline()
         except FileNotFoundError:
             return self._json(404, {"error": NO_BASELINE})
         if body.get("baseline") != digest:
@@ -193,13 +301,11 @@ class H(SimpleHTTPRequestHandler):
         change = body.get("keep")
         if not isinstance(change, str) or not change or len(change) > 80:
             return self._json(400, {"error": "missing change id"})
-        kept = kept_changes(digest)
+        kept = p.kept_changes(digest)
         kept.add(change)
         state = {"baseline": digest, "kept": sorted(kept)}
-        STATE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = STATE.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, STATE)
+        p.state.parent.mkdir(parents=True, exist_ok=True)
+        atomic_text(p.state, json.dumps(state, indent=2) + "\n")
         return self._json(200, state)
 
     def log_message(self, fmt, *args):
@@ -208,7 +314,6 @@ class H(SimpleHTTPRequestHandler):
 
 
 def main():
-    global TEX, ROOT, BACKUPS, BASELINE, STATE
     env = os.environ.get
     ap = argparse.ArgumentParser(description="Split-view LaTeX web editor (local server).")
     ap.add_argument("tex", nargs="?", default=env("TEX_FILE", str(HERE / "example" / "manuscript.tex")),
@@ -223,27 +328,21 @@ def main():
                          "default: <baseline name>.review_state.json next to the baseline)")
     args = ap.parse_args()
 
-    TEX = Path(args.tex).expanduser().resolve()
-    if not TEX.is_file():
-        sys.exit("serve.py: no such file: %s" % TEX)
-    ROOT = TEX.parent
-    BACKUPS = Path(args.backups).expanduser().resolve() if args.backups else ROOT / "backups"
-    if args.baseline:
-        BASELINE = Path(args.baseline).expanduser().resolve()
-        if not BASELINE.is_file():
-            sys.exit("serve.py: no such baseline file: %s" % BASELINE)
-    if args.state:
-        STATE = Path(args.state).expanduser().resolve()
-    elif BASELINE is not None:
-        STATE = BASELINE.with_name(BASELINE.stem + ".review_state.json")
-
-    backup(force=True)
-    print("Editing %s" % TEX, flush=True)
-    if BASELINE is not None:
-        print("Review baseline %s" % BASELINE, flush=True)
+    project = Project(args.tex, backup_dir=args.backups, review_baseline=args.baseline,
+                      review_state=args.state)
+    if not project.tex.is_file():
+        sys.exit("serve.py: no such file: %s" % project.tex)
+    if project.baseline and not project.baseline.is_file():
+        sys.exit("serve.py: no such baseline file: %s" % project.baseline)
+    project.backup(force=True)
+    print("Editing %s" % project.tex, flush=True)
+    if project.baseline:
+        print("Review baseline %s" % project.baseline, flush=True)
     print("Editor: http://127.0.0.1:%d/" % args.port, flush=True)
     try:
-        ThreadingHTTPServer(("127.0.0.1", args.port), H).serve_forever()
+        with ThreadingHTTPServer(("127.0.0.1", args.port), H) as server:
+            server.project = project
+            server.serve_forever()
     except KeyboardInterrupt:
         pass
 

@@ -137,6 +137,14 @@ body{background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"Helvetic
 <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
 <script>
 "use strict";
+const projectSettings = /* project settings */ {};
+const storageKey = projectSettings.project ? "latexEditor/" + projectSettings.project : "latexEditor";
+const bodyMarkers = new Set(projectSettings.markers || []);
+if (projectSettings.css) {
+  const style = document.createElement("style");
+  style.textContent = projectSettings.css;
+  document.head.appendChild(style);
+}
 const $ = id => document.getElementById(id);
 const escHtml = s => s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
@@ -171,7 +179,7 @@ function stripComments(line) {
   }
   return o;
 }
-const SIMPLE = {"\\%":"%","\\&":"&amp;","\\#":"#","\\_":"_","\\$":"$","\\{":"{","\\}":"}","\\,":"\u2009","\\ ":" ","\\\\":"<br>","\\textasciitilde":"~","\\textasciicircum":"^","\\textbackslash":"\\","\\ldots":"…","\\dots":"…","\\par":"<br>","\\noindent":"","\\centering":"","\\small":"","\\footnotesize":"","\\quad":"\u2003","\\newline":"<br>","\\LaTeX":"LaTeX","\\TeX":"TeX","\\textdegree":"°"};
+const SIMPLE = {"\\%":"%","\\&":"&amp;","\\#":"#","\\_":"_","\\$":"$","\\{":"{","\\}":"}","\\,":"\u2009","\\ ":" ","\\\\":"<br>","\\textasciitilde":"~","\\textasciicircum":"^","\\textbackslash":"\\","\\ldots":"…","\\dots":"…","\\par":"<br>","\\noindent":"","\\centering":"","\\small":"","\\footnotesize":"","\\quad":"\u2003","\\newline":"<br>","\\LaTeX":"LaTeX","\\TeX":"TeX","\\O":"\u00d8","\\o":"\u00f8","\\textdegree":"°"};
 const WRAP = {"\\textbf":"b","\\emph":"em","\\textit":"em","\\textsubscript":"sub","\\textsuperscript":"sup","\\underline":"u","\\texttt":"code","\\textrm":"span","\\mbox":"span","\\text":"span"};
 function inline(s, ctx) {
   return ctx.review ? ctx.review.inline(s, ctx) : renderInline(s, ctx);
@@ -323,6 +331,9 @@ function parse(text) {
       if (new RegExp("\\\\end\\{" + cur.env.replace("*", "\\*") + "\\}").test(line)) { cur.to = i; flush(); }
       continue;
     }
+    if (bodyMarkers.has(tr) || bodyMarkers.has(lines[i].trim())) {
+      flush(); mainText = !inBib; continue;
+    }
     if ((m = /^\\begin\{(figure\*?|table\*?|equation\*?|align\*?|gather\*?|itemize|enumerate|abstract|highlights|keyword)\}/.exec(tr))) {
       flush(); cur = {type: "env", env: m[1], text: line + "\n", from: i, to: i};
       if (new RegExp("\\\\end\\{" + m[1].replace("*", "\\*") + "\\}").test(line)) flush();
@@ -331,7 +342,9 @@ function parse(text) {
     if (/^\\begin\{thebibliography\}/.test(tr)) { flush(); inBib = true; mainText = false; continue; }
     if (/^\\end\{thebibliography\}/.test(tr)) { flush(); inBib = false; continue; }
     if ((m = /^\\(section|subsection|subsubsection|paragraph)(\*?)\s*\{/.exec(tr))) {
-      flush(); mainText = !inBib; const [g] = group(tr, tr.indexOf("{"));
+      flush();
+      if (!bodyMarkers.size) mainText = !inBib;
+      const [g] = group(tr, tr.indexOf("{"));
       blocks.push({type: "head", level: m[1], star: !!m[2], text: g, labelText: tr, from: i, to: i}); continue;
     }
     if (/^\\appendix\s*$/.test(tr)) { flush(); blocks.push({type: "appendix", from: i, to: i}); continue; }
@@ -785,7 +798,7 @@ async function toggleReview() {
     button.disabled = true;
     try {
       const [baseResponse, stateResponse] = await Promise.all([
-        fetch("/api/review/baseline"), fetch("/api/review/state")
+        fetch("api/review/baseline"), fetch("api/review/state")
       ]);
       const base = await baseResponse.json(), state = await stateResponse.json();
       if (!baseResponse.ok || !stateResponse.ok || base.sha256 !== state.baseline) {
@@ -808,7 +821,7 @@ async function toggleReview() {
     reviewModel = reviewText = null;
     reviewIndex = -1;
   }
-  try { localStorage.setItem("latexEditor.review", reviewActive ? "on" : "off"); } catch (e) {}
+  try { localStorage.setItem(storageKey + ".review", reviewActive ? "on" : "off"); } catch (e) {}
   setReviewStatus("");
   $("reviewBar").hidden = !reviewActive;
   button.setAttribute("aria-pressed", String(reviewActive));
@@ -849,7 +862,7 @@ async function keepReviewChange() {
   keeping = true;
   markReviewSelection();
   try {
-    const response = await fetch("/api/review/state", {method: "POST", headers: {"Content-Type": "application/json"},
+    const response = await fetch("api/review/state", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({baseline: digest, keep: change.id})});
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || response.status);
@@ -912,17 +925,23 @@ function imageSizes(paper) {
   return sizes;
 }
 
+function previewCandidate(url) {
+  const candidate = new URL(url);
+  candidate.pathname = candidate.pathname.replace(/\.pdf$/i, ".png");
+  return candidate;
+}
+
 async function imageVersions(images) {
   const query = new URLSearchParams();
   const paths = new Set();
   for (const img of images) {
     const url = URL.parse(img.dataset.src, location.href);
-    if (url && url.origin === location.origin) paths.add(url.pathname);
+    if (url && url.origin === location.origin) paths.add(previewCandidate(url).pathname);
   }
   if (!paths.size) return new Map();
   for (const path of paths) query.append("path", path);
   try {
-    const response = await fetch("/api/image-meta?" + query);
+    const response = await fetch("api/image-meta?" + query);
     if (response.ok) return new Map(Object.entries(await response.json()));
   } catch {
     // The unversioned image endpoint also works if metadata is unavailable.
@@ -931,10 +950,17 @@ async function imageVersions(images) {
 }
 
 async function loadPreviewImage(img, versions) {
-  const url = URL.parse(img.dataset.src, location.href);
+  let url = URL.parse(img.dataset.src, location.href);
   const metadata = await versions;
-  const version = url && url.origin === location.origin ? metadata.get(url.pathname) : undefined;
-  if (version) url.searchParams.set("v", version);
+  let version;
+  if (url && url.origin === location.origin) {
+    const candidate = previewCandidate(url);
+    version = metadata.get(candidate.pathname);
+    if (version) {
+      url = candidate;
+      url.searchParams.set("v", version);
+    }
+  }
   for (let attempt = 0; attempt < 3 && img.isConnected; attempt++) {
     if (attempt && url && /^https?:$/.test(url.protocol)) url.searchParams.set("retry", Date.now() + "-" + attempt);
     const loaded = await new Promise(resolve => {
@@ -1076,7 +1102,7 @@ function setPreviewZoom(level, pointer) {
   right.scrollTop += after.top + fractionY * after.height - y;
   right.scrollLeft += page.left + fractionX * page.width - x;
   scheduleNumber();
-  try { localStorage.setItem("latexEditor.zoom", String(level)); } catch (e) {}
+  try { localStorage.setItem(storageKey + ".zoom", String(level)); } catch (e) {}
 }
 function initPreviewZoom() {
   const right = $("right");
@@ -1095,13 +1121,13 @@ function initPreviewZoom() {
     if (e.key === "0") setPreviewZoom(100);
     else step(e.key === "-" ? -1 : 1);
   });
-  try { setPreviewZoom(Number(localStorage.getItem("latexEditor.zoom"))); } catch (e) {}
+  try { setPreviewZoom(Number(localStorage.getItem(storageKey + ".zoom"))); } catch (e) {}
 }
 function applyView() {
   $("paper").classList.toggle("dbl", dblSpace);
   $("btnLn").textContent = "Line numbers: " + (lineNums ? "on" : "off");
   $("btnDbl").textContent = "Wide spacing: " + (dblSpace ? "on" : "off");
-  try { localStorage.setItem("latexEditor.view", JSON.stringify({lineNums, dblSpace})); } catch (e) {}
+  try { localStorage.setItem(storageKey + ".view", JSON.stringify({lineNums, dblSpace})); } catch (e) {}
   numberLines();
 }
 function blockAtLine(line) {
@@ -1124,8 +1150,12 @@ function markActive(scroll) {
   }
 }
 async function load() {
-  const r = await (await fetch("/api/load")).json();
-  version = r.version; savedText = r.text; if (r.name) { $("docName").textContent = r.name; document.title = r.name + " · LaTeX web editor"; }
+  const r = await (await fetch("api/load")).json();
+  version = r.version; savedText = r.text;
+  if (r.name && !$("docName").hasAttribute("data-project-title")) {
+    $("docName").textContent = r.name;
+    document.title = r.name + " · LaTeX web editor";
+  }
   loading = true; cm.setValue(r.text); loading = false; cm.clearHistory();
   conflict = false; $("conflict").style.display = "none";
   setStatus("Loaded");
@@ -1138,7 +1168,7 @@ async function save(force) {
   if (conflict && !force) return;
   saving = true; setStatus("Saving…", "dirty");
   try {
-    const res = await fetch("/api/save", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text, base: version, force: !!force})});
+    const res = await fetch("api/save", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text, base: version, force: !!force})});
     const j = await res.json();
     if (res.status === 409) { conflict = true; $("conflict").style.display = "block"; setStatus("Not saved: the file changed on disk", "err"); }
     else if (!res.ok) setStatus("Save failed: " + (j.error || res.status), "err");
@@ -1150,7 +1180,7 @@ async function save(force) {
 function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(() => save(false), 1500); }
 async function poll() {
   try {
-    const j = await (await fetch("/api/version")).json();
+    const j = await (await fetch("api/version")).json();
     if (j.version !== version && !saving) {
       if (cm.getValue() === savedText) { const cur = cm.getCursor(), sc = cm.getScrollInfo(); await load(); cm.setCursor(cur); cm.scrollTo(sc.left, sc.top); setStatus("Loaded the newer version from disk"); }
       else { conflict = true; $("conflict").style.display = "block"; setStatus("Not saved: the file changed on disk", "err"); }
@@ -1205,7 +1235,7 @@ window.addEventListener("DOMContentLoaded", () => {
       navigateReview(e.key === "ArrowUp" ? -1 : 1);
     }
   }, true);
-  try { const v = JSON.parse(localStorage.getItem("latexEditor.view") || "{}"); if (typeof v.lineNums === "boolean") lineNums = v.lineNums; if (typeof v.dblSpace === "boolean") dblSpace = v.dblSpace; } catch (e) {}
+  try { const v = JSON.parse(localStorage.getItem(storageKey + ".view") || "{}"); if (typeof v.lineNums === "boolean") lineNums = v.lineNums; if (typeof v.dblSpace === "boolean") dblSpace = v.dblSpace; } catch (e) {}
   $("paper").classList.toggle("dbl", dblSpace);
   $("btnLn").textContent = "Line numbers: " + (lineNums ? "on" : "off");
   $("btnDbl").textContent = "Wide spacing: " + (dblSpace ? "on" : "off");
@@ -1224,7 +1254,7 @@ window.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("beforeunload", e => { if (cm.getValue() !== savedText) { e.preventDefault(); e.returnValue = ""; } });
   load().then(() => {
     let resume = false;
-    try { resume = localStorage.getItem("latexEditor.review") === "on"; } catch (e) {}
+    try { resume = localStorage.getItem(storageKey + ".review") === "on"; } catch (e) {}
     if (resume && !reviewActive && !$("btnReview").disabled) return toggleReview();
   }).catch(() => setStatus("Load failed: start serve.py first", "err"));
   setInterval(poll, 4000);

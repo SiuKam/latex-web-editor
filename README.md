@@ -51,9 +51,57 @@ python3 serve.py path/to/paper.tex
 Figures referenced with `\includegraphics{figs/plot}` are loaded relative to
 the `.tex` file's folder. Because browsers cannot show PDF figures inline, the
 preview looks for a file with the same name and a `.png` extension when no
-extension is given (keep a PNG copy next to each PDF figure).
+extension is given. An explicit local `.pdf` reference also uses its sibling
+PNG when available.
 
 Stop the server with Ctrl+C.
+
+## Multiple projects (hub)
+
+Register each manuscript once, then start one background server for all of them.
+These examples use PowerShell and accept paths relative to the current directory.
+
+```powershell
+python hub.py add tcc ./TCC/main.tex --title 'TCC manuscript' --extra-css '#paper.dbl .main-text{line-height:2}'
+python hub.py add split ./SplitPaper/manuscript.tex --title 'SplitPaper manuscript (CBM)' --image-dir ./SplitPaper/figures --body-marker '\bodyspacing'
+python hub.py list
+python hub.py start
+python hub.py status
+```
+
+Open <http://127.0.0.1:8790/latexeditor/> for the index or use
+`/latexeditor/tcc/` and `/latexeditor/split/` directly. Use
+`python hub.py stop` to stop the background server. For a foreground session,
+run `python hub.py serve`. Both launch commands accept `--port`, `--host`
+and `--prefix`. To mount the hub on Tailscale Serve, run
+
+```sh
+tailscale serve --https=443 --set-path /latexeditor http://127.0.0.1:8790
+```
+
+The hub accepts both the full mount path and requests with the prefix stripped.
+The proxy must preserve the browser's Host for same-origin saves.
+Choose project names distinct from the first prefix segment so the two URL forms are unambiguous.
+
+The registry defaults to `%USERPROFILE%\.latex-web-editor\projects.json`
+(`~/.latex-web-editor/projects.json` on POSIX). Override it with `--registry FILE`
+or `LATEX_EDITOR_REGISTRY`. The PID file and log live in the default directory.
+`add` sets or replaces an entry. `python hub.py remove split` unregisters it
+and leaves its files on disk. Registry changes take effect on the next request.
+
+Each JSON key is a project name matching `[a-z0-9-]+`. Each value is an object
+with the following fields. File and directory paths in JSON are absolute.
+
+| Field | Meaning |
+|---|---|
+| `tex` | Required manuscript file. Each project has its own save target. |
+| `title` | Browser tab, toolbar and index label. The editor otherwise displays the filename. |
+| `image_dir` | Additional static file directory searched after the manuscript folder. |
+| `backup_dir` | Hub backups default to `<tex folder>/.work/backups`. |
+| `review_baseline`, `review_state` | Baseline TeX and kept-change JSON. State defaults to `<baseline stem>.review_state.json` beside the baseline. |
+| `body_start_markers` | List of standalone source lines such as `["\\bodyspacing"]`. Following paragraphs receive body spacing up to the bibliography. Without markers, body spacing begins at the first sectioning command. Abstracts and keywords retain their own wide-spacing behavior. |
+| `extra_css` | Literal CSS appended to this editor page. Default wide-spacing line height is 1.725. |
+| `allowed_hosts` | Optional list of Host values (including port when applicable) accepted for POST requests. Origin must still match Host. |
 
 ## Configuration
 
@@ -142,6 +190,7 @@ It needs a TeX distribution with `pdflatex` on `PATH`.
 ```
 editor.html            the editor page (HTML + CSS + JavaScript, one file)
 serve.py               local server (Python 3 standard library)
+hub.py                 multi-project registry and server controls
 build_pdf.sh           optional pdflatex helper
 example/manuscript.tex demo document
 example/baseline.tex   older version of the demo, for review mode
@@ -149,9 +198,10 @@ example/baseline.tex   older version of the demo, for review mode
 
 ## Security notes
 
-- The server binds to `127.0.0.1` and refuses cross-origin save requests.
-- Any file in the `.tex` file's folder can be read over HTTP by local
-  programs while the server runs; do not point it at a folder with secrets.
+- Both modes bind to `127.0.0.1` by default and refuse cross-origin saves.
+- Anyone with access to the server can read files in the manuscript folders
+  and configured image directories, and edit registered manuscripts. Choose
+  these directories and proxy access permissions accordingly.
 
 ## License
 
